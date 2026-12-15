@@ -1028,3 +1028,306 @@ QUESTIONS: list[dict[str, Any]] = [
         ],
     ),
 ]
+
+# ------------------------------------------------- milestone 4: Item 1A risk factors
+QUESTIONS += [
+    q(
+        "r01",
+        "single_hop",
+        "What charge did NVIDIA record in the first quarter of fiscal 2026 because of H20 export requirements?",
+        "A $4.5 billion charge for excess H20 inventory and purchase obligations.",
+        [
+            (
+                "NVDA",
+                2026,
+                "we incurred a $4.5 billion charge in the first quarter of fiscal year 2026 associated with H20 for excess inventory and purchase obligations",
+                1,  # the first occurrence is in Item 1; this one is in Item 1A
+            )
+        ],
+    ),
+    q(
+        "r02",
+        "single_hop",
+        "What were Disney's Moody's long- and short-term debt ratings as of September 27, 2025?",
+        "A2 and P-1 (Stable).",
+        [
+            (
+                "DIS",
+                2025,
+                "As of September 27, 2025, Moody’s Ratings’ long- and short-term debt ratings for the Company were A2 and P-1 (Stable), respectively",
+            )
+        ],
+    ),
+    q(
+        "r03",
+        "single_hop",
+        "What share of Walmart's consolidated net sales did Walmart International generate in fiscal 2026?",
+        "Approximately 19%.",
+        [
+            (
+                "WMT",
+                2026,
+                "During fiscal 2026, our Walmart International operations generated approximately 19% of our consolidated net sales.",
+            )
+        ],
+    ),
+    q(
+        "r04",
+        "single_hop",
+        "What termination fee could Netflix have to pay if the WBD transaction does not close?",
+        "A $5.8 billion termination fee in certain specified circumstances.",
+        [
+            (
+                "NFLX",
+                2025,
+                "which could result in Netflix’s obligation to pay a $5.8 billion termination fee in certain specified circumstances",
+            )
+        ],
+    ),
+    q(
+        "r05",
+        "single_hop",
+        "Which state's operations does Costco say it is highly dependent on, and how large are they?",
+        "California, which comprised 26% of U.S. net sales.",
+        [
+            (
+                "COST",
+                2025,
+                "we are highly dependent on our California operations, which comprised 26% of U.S.",
+            )
+        ],
+    ),
+    q(
+        "r06",
+        "single_hop",
+        "What percentage of NIKE's Class A Common Stock did Swoosh, LLC own as of June 30, 2025?",
+        "Approximately 78%.",
+        [
+            (
+                "NKE",
+                2025,
+                "As of June 30, 2025, Swoosh, LLC beneficially owned approximately 78% of our Class A Common Stock.",
+            )
+        ],
+    ),
+    q(
+        "r07",
+        "single_hop",
+        "How much outstanding indebtedness did Oracle have as of May 31, 2026, and over what period does it mature?",
+        "$129.5 billion, maturing between calendar years 2026 and 2066.",
+        [
+            (
+                "ORCL",
+                2026,
+                "As of May 31, 2026, we had an aggregate of $129.5 billion of outstanding indebtedness that will mature between calendar year 2026 and calendar year 2066.",
+            )
+        ],
+    ),
+    q(
+        "r08",
+        "single_hop",
+        "How much indebtedness did Tesla and its subsidiaries have outstanding at the end of 2025?",
+        "$8.18 billion in aggregate principal amount.",
+        [
+            (
+                "TSLA",
+                2025,
+                "As of December 31, 2025, we and our subsidiaries had outstanding $8.18 billion in aggregate principal amount of indebtedness",
+            )
+        ],
+    ),
+    q(
+        "r09",
+        "single_hop",
+        "How is Mexico's tax on sweetened beverages changing, according to PepsiCo's 2025 risk factors?",
+        "From about $0.09 (1.64 pesos) to about $0.17 (3.08 pesos) per liter, effective January 1, 2026.",
+        [
+            (
+                "PEP",
+                2025,
+                "Mexico recently enacted an increase to its existing flat tax on all sweetened beverages, effective January 1, 2026, from a rate of approximately $0.09 (1.64 Mexican pesos) to a rate of approximately $0.17 (3.08 Mexican pesos) per liter.",
+            )
+        ],
+    ),
+    q(
+        "r10",
+        "single_hop",
+        "Within what time frame does Johnson & Johnson target completing its planned separation?",
+        "18 to 24 months after the initial announcement.",
+        [
+            (
+                "JNJ",
+                2025,
+                "The Company is targeting completion of the planned separation in 18 to 24 months after initial announcement.",
+            )
+        ],
+    ),
+    q(
+        "r11",
+        "single_hop",
+        "Through when does AMD's wafer supply agreement with GF set pricing?",
+        "Through 2026, with a minimum annual capacity allocation.",
+        [
+            (
+                "AMD",
+                2025,
+                "We are party to a wafer supply agreement with GF where GF will provide a minimum annual capacity allocation to us and set pricing through 2026.",
+            )
+        ],
+    ),
+    q(
+        "r12",
+        "single_hop",
+        "Which acquisitions does the FTC antitrust lawsuit against Meta concern?",
+        "Instagram (acquired 2012) and WhatsApp (acquired 2014).",
+        [
+            (
+                "META",
+                2025,
+                "Beginning in 2020, we became subject to a lawsuit by the FTC alleging that we violated antitrust laws, including by acquiring Instagram in 2012 and WhatsApp in 2014.",
+            )
+        ],
+    ),
+    # --------------------------------------- milestone 4: Item 8 notes (prose evidence)
+    q(
+        "n01",
+        "single_hop",
+        "How much did Pfizer receive for its remaining Haleon stake, and what did it recognize on the sale?",
+        "$6.3 billion, with a net loss of $144 million in Q1 2025.",
+        [
+            (
+                "PFE",
+                2025,
+                "We sold the remaining portion of our investment in Haleon for $6.3 billion and recognized a net loss on the sale of $144 million in the first quarter of 2025",
+            )
+        ],
+    ),
+    q(
+        "n02",
+        "single_hop",
+        "How did Walmart's ownership of Flipkart change between January 2023 and January 2024?",
+        "It increased from approximately 75% to approximately 85%.",
+        [
+            (
+                "WMT",
+                2026,
+                "The Company's ownership of Flipkart increased from approximately 75% as of January 31, 2023 to approximately 85% as of January 31, 2024.",
+            )
+        ],
+    ),
+    q(
+        "n03",
+        "single_hop",
+        "What were Costco's self-insurance liabilities at the end of fiscal 2025 and 2024?",
+        "$1,878 million and $1,612 million.",
+        [
+            (
+                "COST",
+                2025,
+                "At the end of 2025 and 2024, these insurance liabilities were $1,878 and $1,612 in the aggregate",
+            )
+        ],
+    ),
+    q(
+        "n04",
+        "single_hop",
+        "As of May 31, 2025, what was the longest term over which NIKE hedged forecasted cash flows?",
+        "30 months.",
+        [
+            (
+                "NKE",
+                2025,
+                "As of May 31, 2025, the maximum term over which the Company hedges exposures to the variability of cash flows for its forecasted transactions was 30 months.",
+            )
+        ],
+    ),
+    q(
+        "n05",
+        "single_hop",
+        "How much cash did AMD pay for operating leases in 2025, 2024 and 2023?",
+        "$176 million, $155 million and $147 million.",
+        [
+            (
+                "AMD",
+                2025,
+                "For 2025, 2024, and 2023 cash paid for operating leases included in operating cash flows was $176 million, $155 million, and $147 million respectively.",
+            )
+        ],
+    ),
+    q(
+        "n06",
+        "single_hop",
+        "How much depreciation and amortization was in Tesla's energy generation and storage cost of revenues in 2025?",
+        "$355 million (vs. $377 million in 2024 and $343 million in 2023).",
+        [
+            (
+                "TSLA",
+                2025,
+                "Depreciation and amortization included in Cost of revenues for the energy generation and storage segment for the years ended December 31, 2025, 2024 and 2023 was $355 million, $377 million and $343 million, respectively.",
+            )
+        ],
+    ),
+    q(
+        "n07",
+        "single_hop",
+        "When and where is the first state attorneys general trial against Meta scheduled to begin?",
+        "February 2, 2026, in the First Judicial District Court of New Mexico (New Mexico Attorney General case).",
+        [
+            (
+                "META",
+                2025,
+                "Trial in the first of the state attorneys general cases is currently scheduled to begin on February 2, 2026 in the First Judicial District Court of New Mexico",
+            )
+        ],
+    ),
+    q(
+        "n08",
+        "single_hop",
+        "What was the present value of Johnson & Johnson's talc reserve as of December 28, 2025?",
+        "Approximately $3.4 billion.",
+        [
+            (
+                "JNJ",
+                2025,
+                "As of December 28, 2025, the total present value of the reserve to resolve the talc claims is approximately $3.4 billion",
+            )
+        ],
+    ),
+]
+
+# --------------------------------- milestone 4: numeric questions (gold values: XBRL)
+# (id, ticker, fiscal_year, metric). eval/build_golden.py takes the value from the
+# filer's XBRL facts (data/facts.sqlite, the 10-K that first reported it), finds how the
+# filing prints it (e.g. "416,161" in millions) next to its row label in Item 8 or 7,
+# and records that span as gold evidence. Picked with scratch tooling for coverage of
+# companies and metrics, including filers whose tables flatten one cell per line.
+NUMERIC: list[tuple[str, str, int, str]] = [
+    ("v01", "AAPL", 2026, "capital_expenditures"),
+    ("v02", "AMD", 2025, "total_assets"),
+    ("v03", "AMZN", 2025, "cash_and_equivalents"),
+    ("v04", "COST", 2025, "stockholders_equity"),
+    ("v05", "DIS", 2024, "revenue"),
+    ("v06", "GOOGL", 2024, "long_term_debt"),
+    ("v07", "JNJ", 2025, "eps_diluted"),
+    ("v08", "KO", 2024, "operating_income"),
+    ("v09", "META", 2023, "operating_cash_flow"),
+    ("v10", "NFLX", 2025, "net_income"),
+    ("v11", "NKE", 2024, "gross_profit"),
+    ("v12", "NVDA", 2026, "research_and_development"),
+    ("v13", "PEP", 2024, "eps_diluted"),
+    ("v14", "PFE", 2023, "cash_and_equivalents"),
+    ("v15", "TSLA", 2024, "revenue"),
+    ("v16", "WMT", 2026, "capital_expenditures"),
+    ("v17", "TSLA", 2023, "stockholders_equity"),
+    ("v18", "COST", 2026, "operating_income"),
+    ("v19", "JNJ", 2024, "operating_cash_flow"),
+    ("v20", "WMT", 2026, "total_assets"),
+    ("v21", "PEP", 2025, "operating_cash_flow"),
+    ("v22", "AMZN", 2024, "net_income"),
+    ("v23", "META", 2024, "total_assets"),
+    ("v24", "AAPL", 2026, "stockholders_equity"),
+    ("v25", "MSFT", 2025, "net_income"),
+    ("v26", "MSFT", 2026, "total_assets"),
+    ("v27", "ORCL", 2025, "revenue"),
+    ("v28", "ORCL", 2026, "operating_cash_flow"),
+]

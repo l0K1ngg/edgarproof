@@ -60,3 +60,50 @@ def test_prefers_titled_headings_over_running_headers() -> None:
 
 def test_no_items_returns_empty() -> None:
     assert split_10k_sections("just some text without headings") == []
+
+
+# ruff: noqa: E501 -- inline HTML fixture rows
+INCOME_TABLE = """
+<html><body><div><span>CONSOLIDATED STATEMENTS OF OPERATIONS</span></div>
+<table>
+<tr><td></td><td colspan="3"><span>Years ended</span></td></tr>
+<tr><td></td><td><span>December 31, 2025</span></td><td></td><td><span>December 31, 2024</span></td></tr>
+<tr><td><span>Net sales</span></td><td><span>$</span></td><td><span>1,250</span></td><td><span>$</span></td><td><span>1,000</span></td></tr>
+<tr><td><span>Other income (expense)</span></td><td><span>(</span></td><td><span>321</span></td><td><span>)</span></td><td><span>12</span></td></tr>
+<tr><td><span>Gross margin</span></td><td><span>41.5</span></td><td><span>%</span></td><td><span>40.1</span></td><td><span>%</span></td></tr>
+</table>
+<table><tr><td><span>Item 7.</span></td><td><span>Management's Discussion</span></td></tr></table>
+</body></html>
+"""
+
+
+def test_markdown_tables_keep_rows_and_headers_together() -> None:
+    from veritas.ingestion.html import html_to_text
+
+    text = html_to_text(INCOME_TABLE, "markdown")
+    assert "| Net sales | $1,250 | $1,000 |" in text
+    assert "| Other income (expense) | (321) | 12 |" in text
+    assert "| Gross margin | 41.5% | 40.1% |" in text
+    lines = text.splitlines()
+    header = next(i for i, line in enumerate(lines) if "December 31, 2025" in line)
+    assert "December 31, 2024" in lines[header]
+    assert lines[header + 1].startswith("| --- |")
+    # Layout tables (no numbers) are left as plain text.
+    assert "Item 7." in text
+    assert "| Item 7." not in text
+    flat = html_to_text(INCOME_TABLE)
+    assert "|" not in flat
+    assert "1,250" in flat
+
+
+def test_table_to_markdown_skips_layout_tables() -> None:
+    from bs4 import BeautifulSoup
+
+    from veritas.ingestion.html import table_to_markdown
+
+    soup = BeautifulSoup(INCOME_TABLE, "html.parser")
+    data, layout = soup.find_all("table")
+    md = table_to_markdown(data)
+    assert md is not None
+    assert md.count("\n") == 5
+    assert table_to_markdown(layout) is None

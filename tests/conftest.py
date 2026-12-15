@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import socket
 from collections.abc import Iterator
 from pathlib import Path
@@ -16,6 +17,10 @@ from veritas.models import HashEmbedding
 from .helpers import close_checkpointers
 
 FIXTURES = Path(__file__).parent / "fixtures"
+
+# Modules that need optional extras are skipped on a lean (core-only) install.
+_EXTRA_MODULES = {"test_api.py": "fastapi", "test_mcp.py": "mcp", "test_vectors.py": "lancedb"}
+collect_ignore = [f for f, mod in _EXTRA_MODULES.items() if importlib.util.find_spec(mod) is None]
 
 
 @pytest.fixture(autouse=True)

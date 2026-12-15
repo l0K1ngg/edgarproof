@@ -19,7 +19,7 @@ from llama_index.core.node_parser import SentenceSplitter
 
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.edgar import FilingRef
-from veritas.ingestion.html import html_to_text
+from veritas.ingestion.html import TableMode, html_to_text
 from veritas.ingestion.sections import Section, split_10k_sections
 
 #: Metadata shown to the embedder/LLM (a "contextual chunk header").
@@ -170,9 +170,11 @@ class Ingestor:
         filings_dir: Path,
         chunk_size: int = 512,
         chunk_overlap: int = 64,
+        table_mode: TableMode = "flat",
     ) -> None:
         self.store = store
         self.filings_dir = filings_dir
+        self.table_mode: TableMode = table_mode
         self.pipeline = IngestionPipeline(
             transformations=[
                 SentenceSplitter(chunk_size=chunk_size, chunk_overlap=chunk_overlap),
@@ -188,7 +190,7 @@ class Ingestor:
 
     def ingest_html(self, html: str, source: FilingSource) -> IngestStats:
         """Ingest one filing's HTML. Persists the normalised text for audits."""
-        text = html_to_text(html)
+        text = html_to_text(html, self.table_mode)
         self.filings_dir.mkdir(parents=True, exist_ok=True)
         self.text_path(source.accession).write_text(text, encoding="utf-8")
         docs = build_section_documents(text, source)

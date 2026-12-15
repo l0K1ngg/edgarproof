@@ -425,3 +425,90 @@ def test_resume_rejects_unknown_and_finished_threads(
     assert agent.invoke("q", thread_id="done").status == "answered"
     with pytest.raises(RunNotPausedError):
         agent.resume("done", {"action": "approve"})
+
+
+def _facts_store(tmp_path: Path) -> Any:
+    from veritas.facts import FactsStore, parse_companyfacts
+
+    payload = json.loads(
+        (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
+    )
+    store = FactsStore(tmp_path / "facts.sqlite")
+    store.replace_company("EXRB", "Example Robotics Corp.", parse_companyfacts(payload, "EXRB"))
+    return store
+
+
+def test_planner_routes_numeric_subquery_to_facts_tool(
+    populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    plan = {
+        "sub_queries": [
+            {"tool": "facts", "tickers": ["EXRB"], "fiscal_years": [2025], "metrics": ["revenue"]},
+            {"query": "Taiwan contract manufacturer", "tickers": ["EXRB"]},
+        ]
+    }
+    synth = {
+        "answerable": True,
+        "claims": [{"text": "Revenue was $1,250 million.", "citations": ["E1"]}],
+    }
+    llm = FakeLLM(
+        script={
+            "TASK: PLAN": [json.dumps(plan)],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [json.dumps(synth)],
+            "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        }
+    )
+    with _facts_store(tmp_path) as facts:
+        agent = ResearchAgent(llm, HybridRetriever(populated.store, embed), facts=facts)
+        result = agent.invoke("What was EXRB revenue in FY2025?", thread_id="facts-1")
+    assert result.status == "answered"
+    fact = result.evidence[0]
+    assert fact["kind"] == "fact"
+    assert fact["item"] == "XBRL"
+    assert fact["accession"] == "0009999999-26-000001"
+    assert "$1,250 million" in fact["text"]
+    assert any(e.get("kind", "text") == "text" for e in result.evidence[1:])
+    synth_prompt = next(p for p in llm.prompts if p.startswith("TASK: SYNTHESIZE"))
+    assert 'kind="fact"' in synth_prompt
+    assert 'source="XBRL"' in synth_prompt
+    plan_prompt = next(p for p in llm.prompts if p.startswith("TASK: PLAN"))
+    assert "eps_diluted" in plan_prompt
+
+
+def test_facts_tool_defaults_to_latest_years_and_falls_back_to_text(
+    populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    from veritas.agent.state import SubQuery
+
+    with _facts_store(tmp_path) as facts:
+        agent = ResearchAgent(
+            FakeLLM(),
+            HybridRetriever(populated.store, embed),
+            AgentConfig(facts_default_years=2),
+            facts=facts,
+        )
+        sq = SubQuery(
+            query="revenue",
+            tickers=["EXRB"],
+            fiscal_years=[],
+            items=[],
+            tool="facts",
+            metrics=["revenue"],
+        )
+        years = [e["fiscal_year"] for e in agent.retrieve({"sub_query": sq})["evidence"]]
+        assert years == [2024, 2025]
+        unknown = SubQuery(
+            query="Taiwan contract manufacturer",
+            tickers=["EXRB"],
+            fiscal_years=[],
+            items=[],
+            tool="facts",
+            metrics=["no_such_metric"],
+        )
+        out = agent.retrieve({"sub_query": unknown})
+        assert out["evidence"]
+        assert all(e.get("kind", "text") == "text" for e in out["evidence"])
+    # No facts store configured at all: also text.
+    plain = ResearchAgent(FakeLLM(), HybridRetriever(populated.store, embed))
+    assert plain.retrieve({"sub_query": sq})["trace"][0].startswith("retrieve")

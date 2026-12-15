@@ -14,9 +14,9 @@ from llama_index.core.vector_stores import (
     MetadataFilters,
 )
 
+from veritas.indexing.lance import LanceBackend
 from veritas.indexing.store import IndexStore
 from veritas.indexing.vectors import (
-    LanceBackend,
     VectorBackendName,
     filters_to_sql,
     open_vector_backend,

@@ -2,7 +2,7 @@
 
 Layout under ``<data_dir>/index``::
 
-    manifest.json   embedding space id, vector backend, schema version
+    manifest.json   embedding space id, vector backend, schema version, generation id
     docs.json       pipeline docstore: one content hash per source Document (dedupe)
     nodes.json      chunk docstore: text + metadata of every chunk (citations, BM25)
     lancedb/        vectors + filter columns (default backend; ``vectors.json`` for "simple")
@@ -14,7 +14,10 @@ The vector backend is pluggable (see :mod:`veritas.indexing.vectors`).
 from __future__ import annotations
 
 import json
-from collections.abc import Iterable, Sequence
+import os
+import time
+import uuid
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -25,23 +28,52 @@ from llama_index.core.vector_stores.types import BasePydanticVectorStore
 from llama_index.retrievers.bm25 import BM25Retriever
 
 from veritas.errors import IndexMismatchError
-from veritas.indexing.vectors import VectorBackend, VectorBackendName, open_vector_backend
+from veritas.indexing.vectors import (
+    VectorBackend,
+    VectorBackendName,
+    VectorBackendSetting,
+    lancedb_available,
+    open_vector_backend,
+)
 
 SCHEMA_VERSION = 2
+
+
+def _atomic(path: Path, write: Callable[[str], object]) -> None:
+    tmp = path.with_name(path.name + ".tmp")
+    write(str(tmp))
+    os.replace(tmp, path)
+
+
+def index_generation(index_dir: Path) -> str | None:
+    """Id of the last persisted state of an index (changes on every persist)."""
+    manifest_path = index_dir / "manifest.json"
+    try:
+        manifest = json.loads(manifest_path.read_text())
+        return str(manifest.get("generation") or manifest_path.stat().st_mtime_ns)
+    except (OSError, ValueError):
+        return None
 
 
 class IndexStore:
     """Load, mutate and persist the local index."""
 
     def __init__(
-        self, path: Path, embed_id: str, vector_backend: VectorBackendName = "lancedb"
+        self, path: Path, embed_id: str, vector_backend: VectorBackendSetting = "auto"
     ) -> None:
         self.path = path
         self.embed_id = embed_id
-        self._check_manifest()
+        recorded = self._check_manifest()
         self.docs = self._load_docstore(path / "docs.json")
         self.nodes = self._load_docstore(path / "nodes.json")
-        self.backend: VectorBackend = open_vector_backend(vector_backend, path)
+        name: VectorBackendName
+        if vector_backend != "auto":
+            name = vector_backend
+        elif recorded in ("lancedb", "simple"):
+            name = recorded  # type: ignore[assignment]
+        else:
+            name = "lancedb" if lancedb_available() else "simple"
+        self.backend: VectorBackend = open_vector_backend(name, path)
         self._bm25: BM25Retriever | None = None
         self._bm25_loaded = False
 
@@ -55,15 +87,18 @@ class IndexStore:
     def manifest_path(self) -> Path:
         return self.path / "manifest.json"
 
-    def _check_manifest(self) -> None:
+    def _check_manifest(self) -> str | None:
+        """Validate the embedding space; return the recorded vector backend, if any."""
         if not self.manifest_path.exists():
-            return
+            return None
         manifest = json.loads(self.manifest_path.read_text())
         if manifest.get("embed_id") != self.embed_id:
             raise IndexMismatchError(
                 f"Index at {self.path} was built with {manifest.get('embed_id')!r} but the "
                 f"current embedding model is {self.embed_id!r}. Re-ingest with --rebuild."
             )
+        backend = manifest.get("vector_backend")
+        return str(backend) if backend else None
 
     @staticmethod
     def _load_docstore(p: Path) -> SimpleDocumentStore:
@@ -72,9 +107,14 @@ class IndexStore:
         )
 
     def persist(self) -> None:
+        """Write everything; the manifest goes last with a new generation id.
+
+        JSON files are replaced atomically, so a server hot-reloading on a generation
+        change never reads a half-written docstore.
+        """
         self.path.mkdir(parents=True, exist_ok=True)
-        self.docs.persist(str(self.path / "docs.json"))
-        self.nodes.persist(str(self.path / "nodes.json"))
+        _atomic(self.path / "docs.json", self.docs.persist)
+        _atomic(self.path / "nodes.json", self.nodes.persist)
         self.backend.persist()
         if self._bm25 is not None:
             self._bm25.persist(str(self.path / "bm25"), show_progress=False)
@@ -82,8 +122,15 @@ class IndexStore:
             "schema_version": SCHEMA_VERSION,
             "embed_id": self.embed_id,
             "vector_backend": self.backend.name,
+            "generation": uuid.uuid4().hex,
+            "updated_at": time.time(),
         }
-        self.manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
+        text = json.dumps(manifest, indent=2) + "\n"
+        _atomic(self.manifest_path, lambda p: Path(p).write_text(text))
+
+    @property
+    def generation(self) -> str | None:
+        return index_generation(self.path)
 
     # -- writes --------------------------------------------------------------------
     def upsert_nodes(self, nodes: Sequence[BaseNode]) -> int:

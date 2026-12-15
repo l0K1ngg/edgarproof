@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from collections.abc import Callable, Sequence
 from typing import Any
@@ -35,6 +36,17 @@ def count_relevant_chunks(store: IndexStore, gold: Sequence[Span]) -> int:
 
 def _hit_span(h: SearchHit) -> Span:
     return Span(h.accession, h.char_start or 0, h.char_end or 0)
+
+
+def value_hit(q: GoldQuestion, hits: Sequence[SearchHit], k: int) -> float:
+    """1.0 if a top-k chunk of the right filing contains the gold number as printed.
+
+    Index-agnostic (works for any chunking or table rendering), so it is the metric
+    used to compare flat vs markdown tables on numeric questions.
+    """
+    assert q.numeric is not None
+    token = re.compile(r"(?<![\d.,])" + re.escape(q.numeric.text_value) + r"(?![\d]|[.,]\d)")
+    return float(any(h.accession == q.numeric.accession and token.search(h.text) for h in hits[:k]))
 
 
 def evaluate_retrieval(
@@ -71,6 +83,8 @@ def evaluate_retrieval(
             row: dict[str, Any] = {"id": q.id, "type": q.type}
             for k in ks:
                 row[f"@{k}"] = question_metrics(ranked, gold[q.id], n_rel[q.id], k)
+                if q.numeric is not None:
+                    row[f"value_hit@{k}"] = value_hit(q, hits, k)
             per_q.append(row)
         elapsed = time.perf_counter() - t0
         summary: dict[str, Any] = {"latency_ms": 1000 * elapsed / max(len(answerable), 1)}
@@ -80,6 +94,9 @@ def evaluate_retrieval(
             for qtype in sorted({r["type"] for r in per_q}):
                 by_type[qtype] = mean_metrics([r[f"@{k}"] for r in per_q if r["type"] == qtype])
             summary[f"@{k}_by_type"] = by_type
+            numeric = [r[f"value_hit@{k}"] for r in per_q if f"value_hit@{k}" in r]
+            if numeric:
+                summary[f"value_hit@{k}"] = sum(numeric) / len(numeric)
         results["modes"][mode] = {"summary": summary, "per_question": per_q}
     return results
 
@@ -101,6 +118,17 @@ def retrieval_markdown(results: dict[str, Any], title: str) -> str:
                 f"{s['mrr']:.3f} | {s['ndcg']:.3f} | {data['summary']['latency_ms']:.0f} |"
             )
     k = max(results["ks"])
+    if any(f"value_hit@{k}" in d["summary"] for d in results["modes"].values()):
+        lines += [
+            "",
+            "Numeric questions: a top-k chunk of the right filing contains the XBRL value:",
+            "",
+        ]
+        lines.append("| Mode | " + " | ".join(f"Value hit@{kk}" for kk in results["ks"]) + " |")
+        lines.append("| --- |" + " ---: |" * len(results["ks"]))
+        for mode, data in results["modes"].items():
+            cells = [f"{data['summary'].get(f'value_hit@{kk}', 0.0):.3f}" for kk in results["ks"]]
+            lines.append(f"| {mode} | " + " | ".join(cells) + " |")
     types = sorted({t for d in results["modes"].values() for t in d["summary"][f"@{k}_by_type"]})
     lines += ["", f"Recall@{k} by question type:", ""]
     lines.append("| Mode | " + " | ".join(types) + " |")

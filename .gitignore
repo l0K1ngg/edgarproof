@@ -16,6 +16,7 @@ htmlcov/
 
 # Local data: downloaded filings, HTTP cache, models, index
 /data/
+/data_*/
 
 # Secrets
 .env

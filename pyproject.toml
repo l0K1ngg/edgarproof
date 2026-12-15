@@ -35,10 +35,6 @@ dependencies = [
   "rich>=13.0",
   "langgraph>=1.0",
   "langgraph-checkpoint-sqlite>=2.0",
-  "lancedb>=0.20",
-  "fastapi>=0.135",
-  "uvicorn>=0.30",
-  "mcp>=2.0",
   "typing-extensions>=4.7",
 ]
 
@@ -50,6 +46,11 @@ Homepage = "https://github.com/OWNER/veritas"
 Issues = "https://github.com/OWNER/veritas/issues"
 
 [project.optional-dependencies]
+# HTTP API (FastAPI + SSE) and MCP server: veritas serve / veritas mcp
+serve = ["fastapi>=0.135", "uvicorn>=0.30", "mcp>=2.0"]
+# LanceDB vector backend (instant open, SQL pre-filters); without it: JSON "simple" backend
+lancedb = ["lancedb>=0.20"]
+all = ["veritas-rag[serve,lancedb,langfuse]"]
 langfuse = [
     "langchain>=1.0 ; python_full_version < '3.11'",
     "langfuse>=3.0",

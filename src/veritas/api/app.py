@@ -11,65 +11,40 @@ import secrets
 import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request, status
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from langgraph.checkpoint.sqlite import SqliteSaver
 
 from veritas import __version__
 from veritas.agent.graph import ResearchAgent
 from veritas.agent.result import RunResult
 from veritas.agent.structured import StructuredOutputError
-from veritas.api.schemas import AskRequest, Health, ResumeRequest, SearchRequest, SearchResponse
+from veritas.api.ratelimit import TokenBucketLimiter, retry_after_header
+from veritas.api.schemas import (
+    AskRequest,
+    FactOut,
+    FactsResponse,
+    Health,
+    ResumeRequest,
+    SearchRequest,
+    SearchResponse,
+)
+from veritas.api.services import AppServices, ServicesHolder
 from veritas.config import Settings
-from veritas.errors import ConfigError, RunNotPausedError, UnknownThreadError, VeritasError
-from veritas.indexing.store import IndexStore
+from veritas.errors import RunNotPausedError, UnknownThreadError, VeritasError
 from veritas.retrieval.hybrid import HybridRetriever
-
-
-@dataclass
-class AppServices:
-    """Everything the endpoints need; build with :meth:`from_settings` or inject in tests."""
-
-    settings: Settings
-    store: IndexStore
-    retriever: HybridRetriever
-    agent: ResearchAgent | None = None
-    agent_error: str = ""
-    checkpointer: SqliteSaver | None = None
-
-    def close(self) -> None:
-        if self.checkpointer is not None:
-            self.checkpointer.conn.close()
-
-    @classmethod
-    def from_settings(cls, settings: Settings) -> AppServices:
-        from veritas.agent.checkpoint import sqlite_checkpointer
-        from veritas.services import make_agent, make_retriever, open_store
-
-        store = open_store(settings)
-        retriever = make_retriever(settings, store, top_k=5)
-        checkpointer = sqlite_checkpointer(settings.checkpoint_path)
-        try:
-            agent = make_agent(settings, store, checkpointer=checkpointer)
-            error = ""
-        except ConfigError as exc:  # search still works without an LLM
-            agent, error = None, str(exc)
-        return cls(settings, store, retriever, agent, error, checkpointer)
-
 
 # --- dependencies ------------------------------------------------------------------------
 _bearer = HTTPBearer(auto_error=False)
 
 
 def get_services(request: Request) -> AppServices:
-    services: AppServices = request.app.state.services
-    return services
+    holder: ServicesHolder = request.app.state.services
+    return holder.get()
 
 
 ServicesDep = Annotated[AppServices, Depends(get_services)]
@@ -93,6 +68,22 @@ def authorize(
         )
 
 
+def rate_limit(request: Request) -> None:
+    """Token bucket per API key (or client IP); 429 with Retry-After when exhausted."""
+    limiter: TokenBucketLimiter | None = request.app.state.limiter
+    if limiter is None:
+        return
+    auth = request.headers.get("authorization", "")
+    key = f"key:{auth[-16:]}" if auth else f"ip:{request.client.host if request.client else '?'}"
+    wait = limiter.acquire(key)
+    if wait > 0:
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            "rate limit exceeded",
+            headers={"Retry-After": retry_after_header(wait)},
+        )
+
+
 def _agent(s: AppServices) -> ResearchAgent:
     if s.agent is None:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, s.agent_error)
@@ -113,7 +104,7 @@ def _new_thread() -> str:
 
 # --- routes ------------------------------------------------------------------------------
 meta = APIRouter(tags=["meta"])
-v1 = APIRouter(prefix="/v1", dependencies=[Depends(authorize)])
+v1 = APIRouter(prefix="/v1", dependencies=[Depends(authorize), Depends(rate_limit)])
 
 
 @meta.get("/health", response_model=Health)
@@ -125,6 +116,8 @@ def health(s: ServicesDep) -> Health:
         vector_backend=s.store.backend.name,
         llm_configured=s.agent is not None,
         detail=s.agent_error,
+        index_generation=s.generation,
+        facts=s.facts.count() if s.facts is not None else 0,
     )
 
 
@@ -149,6 +142,24 @@ def search(req: SearchRequest, s: ServicesDep) -> SearchResponse:
         )
     hits = retriever.search(req.query, filters=req.to_search_filters(), top_k=req.top_k)
     return SearchResponse(query=req.query, hits=hits)
+
+
+@v1.get("/facts", response_model=FactsResponse, tags=["retrieval"])
+def facts(
+    s: ServicesDep,
+    ticker: Annotated[str, Query(min_length=1, max_length=10)],
+    metric: Annotated[str, Query(min_length=1, max_length=200)],
+    fiscal_year: Annotated[list[int] | None, Query()] = None,
+) -> FactsResponse:
+    """Annual XBRL facts (e.g. metric=revenue or us-gaap:Assets) with provenance; no LLM."""
+    if s.facts is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "facts store not configured")
+    found = s.facts.lookup(ticker, metric, fiscal_year or [])
+    return FactsResponse(
+        ticker=ticker.upper(),
+        metric=metric,
+        facts=[FactOut.model_validate(f.to_dict()) for f in found],
+    )
 
 
 @v1.post("/ask", response_model=RunResult, tags=["agent"])
@@ -215,10 +226,15 @@ def create_app(settings: Settings | None = None, *, services: AppServices | None
     @asynccontextmanager
     async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         owned = services is None
-        app.state.services = services or AppServices.from_settings(settings)
+        holder = ServicesHolder(
+            (lambda: services) if services else (lambda: AppServices.from_settings(settings)),
+            interval_s=settings.api_reload_interval_s,
+        )
+        holder.get()  # load eagerly so the first request is fast
+        app.state.services = holder
         yield
         if owned:
-            app.state.services.close()
+            holder.close()
         del app.state.services
 
     app = FastAPI(
@@ -228,6 +244,11 @@ def create_app(settings: Settings | None = None, *, services: AppServices | None
         lifespan=lifespan,
     )
     app.state.settings = settings
+    app.state.limiter = (
+        TokenBucketLimiter(settings.api_rate_limit_per_minute)
+        if settings.api_rate_limit_per_minute
+        else None
+    )
     if settings.api_cors_origins:
         app.add_middleware(
             CORSMiddleware,

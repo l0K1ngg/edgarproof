@@ -12,10 +12,18 @@ Indexed corpus (ticker: fiscal years): {corpus}
 10-K Items: 1 Business, 1A Risk Factors, 1C Cybersecurity, 2 Properties, 3 Legal Proceedings,
 5 Market/Equity, 7 MD&A, 7A Market Risk, 8 Financial Statements, 9A Controls.
 
-Break the question into 1-{max_sub} focused search queries. Use filters only when the
+Two tools are available for each sub-query:
+- "text": hybrid search over 10-K text (risks, strategy, explanations, segment detail).
+- "facts": exact annual figures from the filer's XBRL data. Use it for headline numbers
+  and give "metrics" from: {metrics} (or an XBRL concept name such as
+  "us-gaap:MarketableSecuritiesCurrent"). Needs tickers; fiscal_years optional.
+Questions about why a number moved usually need both tools.
+
+Break the question into 1-{max_sub} focused sub-queries. Use filters only when the
 question clearly names them. Companies outside the corpus still get a query (it will
 simply find nothing). Return JSON only:
-{{"sub_queries": [{{"query": "...", "tickers": ["AAPL"], "fiscal_years": [2025], "items": ["7"]}}]}}
+{{"sub_queries": [{{"tool": "text", "query": "...", "tickers": ["AAPL"], "fiscal_years": [2025], "items": ["7"]}},
+  {{"tool": "facts", "query": "...", "tickers": ["AAPL"], "fiscal_years": [2025], "metrics": ["revenue"]}}]}}
 
 Question: {question}
 """

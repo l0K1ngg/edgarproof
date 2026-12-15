@@ -16,8 +16,14 @@ from pydantic import BaseModel, Field
 
 from veritas.ingestion.pipeline import sections_with_fallback
 
-QuestionType = Literal["single_hop", "multi_hop", "comparison", "unanswerable"]
-QUESTION_TYPES: tuple[QuestionType, ...] = ("single_hop", "multi_hop", "comparison", "unanswerable")
+QuestionType = Literal["single_hop", "multi_hop", "comparison", "numeric", "unanswerable"]
+QUESTION_TYPES: tuple[QuestionType, ...] = (
+    "single_hop",
+    "multi_hop",
+    "comparison",
+    "numeric",
+    "unanswerable",
+)
 
 
 class GoldEvidence(BaseModel):
@@ -28,6 +34,18 @@ class GoldEvidence(BaseModel):
     quote: str
     char_start: int
     char_end: int
+
+
+class GoldNumeric(BaseModel):
+    """Gold value of a numeric question, taken from the filer's XBRL data."""
+
+    metric: str
+    concept: str
+    value: float
+    unit: str
+    #: How the value is printed in the filing's table (e.g. "416,161" in millions).
+    text_value: str
+    accession: str
 
 
 class GoldFilters(BaseModel):
@@ -43,6 +61,7 @@ class GoldQuestion(BaseModel):
     answerable: bool = True
     filters: GoldFilters = Field(default_factory=GoldFilters)
     evidence: list[GoldEvidence] = Field(default_factory=list)
+    numeric: GoldNumeric | None = None
     notes: str = ""
 
 
@@ -73,6 +92,10 @@ def verify_dataset(questions: Sequence[GoldQuestion], filings_dir: Path) -> list
             problems.append(f"{q.id}: answerable question without evidence")
         if not q.answerable and q.type != "unanswerable":
             problems.append(f"{q.id}: unanswerable question must have type 'unanswerable'")
+        if (q.type == "numeric") != (q.numeric is not None):
+            problems.append(f"{q.id}: numeric questions (only) need a gold value")
+        if q.numeric is not None and not any(q.numeric.text_value in e.quote for e in q.evidence):
+            problems.append(f"{q.id}: gold value {q.numeric.text_value!r} not in any quote")
         for ev in q.evidence:
             path = filings_dir / f"{ev.accession}.txt"
             if ev.accession not in cache:

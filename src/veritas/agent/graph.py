@@ -36,10 +36,12 @@ from veritas.agent.state import (
     NodeMetric,
     RetrieveTask,
     SubQuery,
+    Tool,
     evidence_id,
 )
 from veritas.agent.structured import complete_json, metered
 from veritas.errors import RunNotPausedError, UnknownThreadError
+from veritas.facts import METRICS, Fact, FactsStore
 from veritas.retrieval.filters import SearchFilters
 from veritas.retrieval.hybrid import HybridRetriever
 
@@ -52,18 +54,24 @@ F = TypeVar("F", bound=Callable[..., dict[str, Any]])
 
 # --- structured LLM outputs ---------------------------------------------------------------
 class _SubQueryModel(BaseModel):
-    query: str
+    query: str = ""
     tickers: list[str] = Field(default_factory=list)
     fiscal_years: list[int] = Field(default_factory=list)
     items: list[str] = Field(default_factory=list)
+    tool: Tool = "text"
+    metrics: list[str] = Field(default_factory=list)
 
     def to_state(self) -> SubQuery:
-        return SubQuery(
-            query=self.query,
+        sq = SubQuery(
+            query=self.query or " ".join(self.metrics),
             tickers=[t.upper() for t in self.tickers],
             fiscal_years=list(self.fiscal_years),
             items=[i.upper() for i in self.items],
+            tool=self.tool,
         )
+        if self.metrics:
+            sq["metrics"] = list(self.metrics)
+        return sq
 
 
 class _Plan(BaseModel):
@@ -104,6 +112,7 @@ class AgentConfig:
     per_query_k: int = 5
     max_evidence: int = 15
     passage_chars: int = 1500
+    facts_default_years: int = 3  # facts lookups without a year return the latest N
     review_policy: ReviewPolicy = "never"
     input_cost_per_mtok: float | None = None
     output_cost_per_mtok: float | None = None
@@ -112,12 +121,33 @@ class AgentConfig:
 def format_evidence(evidence: Sequence[Evidence], passage_chars: int) -> str:
     blocks = []
     for i, ev in enumerate(evidence):
+        kind = ev.get("kind", "text")
+        where = 'source="XBRL"' if kind == "fact" else f'item="{ev["item"]}"'
         header = (
-            f'<evidence id="{evidence_id(i)}" ticker="{ev["ticker"]}" '
-            f'fiscal_year="{ev["fiscal_year"]}" item="{ev["item"]}">'
+            f'<evidence id="{evidence_id(i)}" kind="{kind}" ticker="{ev["ticker"]}" '
+            f'fiscal_year="{ev["fiscal_year"]}" {where}>'
         )
         blocks.append(f"{header}\n{ev['text'][:passage_chars]}\n</evidence>")
     return "\n".join(blocks) if blocks else "<evidence>(none found)</evidence>"
+
+
+def fact_evidence(fact: Fact, query: str) -> Evidence:
+    """An XBRL fact as citable evidence (scored 1.0: it is an exact lookup)."""
+    return Evidence(
+        node_id=f"xbrl:{fact.ticker}:{fact.taxonomy}:{fact.concept}:{fact.unit}:{fact.end}",
+        query=query,
+        score=1.0,
+        ticker=fact.ticker,
+        fiscal_year=fact.fiscal_year,
+        item="XBRL",
+        item_title=fact.label,
+        accession=fact.accession,
+        source_url=fact.source_url,
+        char_start=None,
+        char_end=None,
+        text=fact.describe(),
+        kind="fact",
+    )
 
 
 def compose_answer(claims: Sequence[Claim]) -> str:
@@ -135,9 +165,11 @@ class ResearchAgent:
         corpus: dict[str, list[int]] | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         callbacks: Sequence[Any] = (),
+        facts: FactsStore | None = None,
     ) -> None:
         self.llm = llm
         self.retriever = retriever
+        self.facts = facts
         self.config = config or AgentConfig()
         self.corpus = corpus or {}
         self.callbacks = list(callbacks)  # LangChain callback handlers, e.g. Langfuse
@@ -202,6 +234,7 @@ class ResearchAgent:
         corpus = "; ".join(f"{t}: {sorted(ys)}" for t, ys in sorted(self.corpus.items()))
         prompt = prompts.PLAN.format(
             corpus=corpus or "unknown",
+            metrics=", ".join(METRICS),
             max_sub=self.config.max_sub_queries,
             question=state["question"],
         )
@@ -221,6 +254,16 @@ class ResearchAgent:
 
     def retrieve(self, task: RetrieveTask) -> dict[str, Any]:
         sq = task["sub_query"]
+        if sq.get("tool") == "facts":
+            facts = self._lookup_facts(sq)
+            if facts:
+                return {
+                    "evidence": [fact_evidence(f, sq["query"]) for f in facts],
+                    "trace": [
+                        f"facts {sq.get('metrics', [])} {sq['tickers']}: {len(facts)} values"
+                    ],
+                }
+            # No structured data (not synced, unknown metric): fall back to text search.
         filters = SearchFilters(
             tickers=sq["tickers"], fiscal_years=sq["fiscal_years"], items=sq["items"]
         )
@@ -243,6 +286,18 @@ class ResearchAgent:
             for h in hits
         ]
         return {"evidence": evidence, "trace": [f"retrieve {sq['query']!r}: {len(hits)} hits"]}
+
+    def _lookup_facts(self, sq: SubQuery) -> list[Fact]:
+        if self.facts is None or not sq["tickers"]:
+            return []
+        out: list[Fact] = []
+        for ticker in sq["tickers"]:
+            for metric in sq.get("metrics") or []:
+                found = self.facts.lookup(ticker, metric, sq["fiscal_years"])
+                if not sq["fiscal_years"]:
+                    found = found[-self.config.facts_default_years :]
+                out.extend(found)
+        return out
 
     def grade(self, state: AgentState) -> dict[str, Any]:
         if not state.get("evidence"):

@@ -34,6 +34,16 @@ ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession_nodash}/
 METADATA_TTL_S = 24 * 3600.0
 
 
+def fiscal_year_for(period_end: str) -> int:
+    """Fiscal year of a period ending on ``period_end`` (ISO date).
+
+    Fiscal years ending in January (common for retailers) are attributed to the
+    previous calendar year. Shared by the text index and the XBRL facts store.
+    """
+    year, month = int(period_end[:4]), int(period_end[5:7])
+    return year - 1 if month == 1 else year
+
+
 class RateLimiter:
     """Thread-safe minimum-interval rate limiter."""
 
@@ -117,8 +127,7 @@ class FilingRef:
         Fiscal years ending in January (common for retailers) are attributed to
         the previous calendar year, matching how those companies label them.
         """
-        year, month = int(self.report_date[:4]), int(self.report_date[5:7])
-        return year - 1 if month == 1 else year
+        return fiscal_year_for(self.report_date)
 
 
 class EdgarClient:

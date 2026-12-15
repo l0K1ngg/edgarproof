@@ -44,6 +44,19 @@ jobs:
       - name: pytest (offline)
         run: uv run pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=85
 
+  core:
+    # The lean install (no [serve] / [lancedb] extras) must work on its own:
+    # extra-only tests skip, the JSON vector backend is used.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+        with:
+          enable-cache: true
+      - run: uv sync --locked --group dev
+      - name: pytest (core only, offline)
+        run: uv run pytest -q
+
   package:
     runs-on: ubuntu-latest
     steps:
@@ -57,6 +70,9 @@ jobs:
           uv pip install --python /tmp/clean dist/*.whl
           /tmp/clean/bin/veritas --help
           /tmp/clean/bin/veritas version
+          /tmp/clean/bin/veritas facts metrics
+          # without the [serve] extra, serve fails with an install hint (exit 1)
+          /tmp/clean/bin/veritas serve 2>&1 | grep -q "veritas-rag\[serve\]"
 
   docker:
     runs-on: ubuntu-latest

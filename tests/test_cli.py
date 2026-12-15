@@ -86,6 +86,7 @@ def test_config_masks_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_serve_wires_uvicorn(tmp_path: Path, env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("uvicorn")
     calls: dict[str, object] = {}
 
     def fake_run(app_: object, **kwargs: object) -> None:
@@ -101,6 +102,7 @@ def test_serve_wires_uvicorn(tmp_path: Path, env: None, monkeypatch: pytest.Monk
 
 
 def test_mcp_command_runs_stdio(tmp_path: Path, env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    pytest.importorskip("mcp")
     transports: list[str] = []
     monkeypatch.setattr(
         "mcp.server.mcpserver.MCPServer.run",
@@ -109,3 +111,39 @@ def test_mcp_command_runs_stdio(tmp_path: Path, env: None, monkeypatch: pytest.M
     res = runner.invoke(app, ["--data-dir", str(tmp_path), "mcp"])
     assert res.exit_code == 0, res.output
     assert transports == ["stdio"]
+
+
+def test_serve_without_extra_prints_install_hint(
+    tmp_path: Path, env: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import importlib.util
+
+    real = importlib.util.find_spec
+    monkeypatch.setattr(
+        importlib.util, "find_spec", lambda name, *a: None if name == "uvicorn" else real(name, *a)
+    )
+    res = runner.invoke(app, ["--data-dir", str(tmp_path), "serve"])
+    assert res.exit_code == 1
+    assert "veritas-rag[serve]" in "".join(res.output.split())
+
+
+def test_facts_cli(tmp_path: Path, env: None) -> None:
+    import json as _json
+
+    from veritas.facts import FactsStore, parse_companyfacts
+
+    payload = _json.loads(
+        (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
+    )
+    with FactsStore(tmp_path / "facts.sqlite") as store:
+        store.replace_company("EXRB", "Example Robotics Corp.", parse_companyfacts(payload, "EXRB"))
+    base = ["--data-dir", str(tmp_path), "facts"]
+    res = runner.invoke(app, [*base, "get", "EXRB", "revenue", "--year", "2025", "--json"])
+    assert res.exit_code == 0, res.output
+    assert _json.loads(res.output)[0]["value"] == 1.2505e9
+    table = runner.invoke(app, [*base, "get", "EXRB", "net_income"])
+    assert table.exit_code == 0
+    assert "2024" in table.output
+    assert runner.invoke(app, [*base, "get", "EXRB", "nope"]).exit_code == 1
+    assert "revenue:" in runner.invoke(app, [*base, "metrics"]).output
+    assert "us-gaap:Assets" in runner.invoke(app, [*base, "concepts", "EXRB", "assets"]).output

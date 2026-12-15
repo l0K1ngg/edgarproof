@@ -56,7 +56,13 @@ class Settings(BaseSettings):
     # --- chunking / retrieval ----------------------------------------------------
     chunk_size: int = Field(default=512, gt=32)
     chunk_overlap: int = Field(default=64, ge=0)
-    vector_backend: Literal["lancedb", "simple"] = "lancedb"
+    table_mode: Literal["flat", "markdown"] = Field(
+        default="flat", description="How 10-K data tables are rendered in the text."
+    )
+    vector_backend: Literal["auto", "lancedb", "simple"] = Field(
+        default="auto",
+        description="auto = the index's recorded backend, else lancedb if installed, else simple.",
+    )
     retrieval_candidates: int = Field(default=30, gt=0)
     rrf_k: int = Field(default=60, gt=0)
 
@@ -83,6 +89,12 @@ class Settings(BaseSettings):
     )
     api_cors_origins: list[str] = Field(default_factory=list)
     api_max_question_chars: int = Field(default=2000, gt=0)
+    api_rate_limit_per_minute: int = Field(
+        default=120, ge=0, description="Requests per minute per API key / client IP (0 = off)."
+    )
+    api_reload_interval_s: float = Field(
+        default=2.0, ge=0, description="How often API/MCP check for a re-ingested index (0 = off)."
+    )
 
     @property
     def checkpoint_path(self) -> Path:
@@ -95,6 +107,10 @@ class Settings(BaseSettings):
     @property
     def filings_dir(self) -> Path:
         return self.data_dir / "filings"
+
+    @property
+    def facts_path(self) -> Path:
+        return self.data_dir / "facts.sqlite"
 
     @property
     def http_cache_dir(self) -> Path:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import shutil
 import uuid
@@ -11,6 +12,7 @@ from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.panel import Panel
 from rich.table import Table
 
@@ -51,8 +53,17 @@ def main(
     ctx.obj = settings
 
 
+def _require_extra(extra: str, *modules: str) -> None:
+    import importlib.util
+
+    missing = [m for m in modules if importlib.util.find_spec(m) is None]
+    if missing:
+        hint = f"pip install 'veritas-rag[{extra}]'"
+        raise _fail(VeritasError(f"Missing {', '.join(missing)}. Install the extra: {hint}"))
+
+
 def _fail(exc: Exception) -> typer.Exit:
-    console.print(f"[bold red]error:[/] {exc}")
+    console.print(f"[bold red]error:[/] {escape(str(exc))}")
     return typer.Exit(code=1)
 
 
@@ -68,6 +79,22 @@ def _print_stats(stats: IngestStats, chunks: int) -> None:
     if stats.skipped:
         table.add_row("skipped (no Items parsed)", ", ".join(stats.skipped))
     console.print(table)
+
+
+def _resolve_tickers(
+    tickers: list[str] | None, tickers_opt: str | None, preset: str | None
+) -> list[str]:
+    wanted = [t.upper() for t in tickers or []]
+    if tickers_opt:
+        wanted += [t.strip().upper() for t in tickers_opt.split(",") if t.strip()]
+    if preset:
+        if preset not in PRESETS:
+            raise _fail(VeritasError(f"Unknown preset {preset!r}; choose from {list(PRESETS)}"))
+        wanted += list(PRESETS[preset])
+    wanted = list(dict.fromkeys(wanted))
+    if not wanted:
+        raise _fail(VeritasError("Give tickers as arguments, --tickers or --preset."))
+    return wanted
 
 
 def _reset(settings: Settings) -> None:
@@ -92,37 +119,36 @@ def ingest(
     ] = 1,
     form: Annotated[str, typer.Option(help="Form type.")] = "10-K",
     rebuild: Annotated[bool, typer.Option(help="Delete the index first.")] = False,
+    facts: Annotated[
+        bool, typer.Option(help="Also sync XBRL financial facts (1 request per company).")
+    ] = True,
 ) -> None:
     """Download filings from SEC EDGAR and index them incrementally."""
     from veritas.ingestion.pipeline import FilingSource, IngestStats
-    from veritas.services import make_edgar_client, make_ingestor, open_store
+    from veritas.services import make_edgar_client, make_ingestor, open_facts, open_store
 
     settings = _settings(ctx)
     if form.upper() != "10-K":
         raise _fail(VeritasError("Only 10-K section parsing is supported in this release."))
-    wanted = [t.upper() for t in tickers or []]
-    if tickers_opt:
-        wanted += [t.strip().upper() for t in tickers_opt.split(",") if t.strip()]
-    if preset:
-        if preset not in PRESETS:
-            raise _fail(VeritasError(f"Unknown preset {preset!r}; choose from {list(PRESETS)}"))
-        wanted += list(PRESETS[preset])
-    wanted = list(dict.fromkeys(wanted))
-    if not wanted:
-        raise _fail(VeritasError("Give tickers as arguments, --tickers or --preset."))
+    wanted = _resolve_tickers(tickers, tickers_opt, preset)
     try:
         if rebuild:
             _reset(settings)
         store = open_store(settings)
         ingestor = make_ingestor(settings, store)
         total = IngestStats()
-        with make_edgar_client(settings) as edgar:
+        with contextlib.ExitStack() as stack:
+            edgar = stack.enter_context(make_edgar_client(settings))
+            facts_store = stack.enter_context(open_facts(settings)) if facts else None
             for ticker in wanted:
                 try:
                     refs = edgar.list_filings(ticker, forms=(form.upper(),), limit=years)
                     if not refs:
                         console.print(f"[yellow]{ticker}: no {form} filings found in EDGAR[/]")
                         total.skipped.append(ticker)
+                    if facts_store is not None and refs:
+                        n = facts_store.sync(edgar, ticker)
+                        console.print(f"[cyan]{ticker}[/] XBRL: {n} annual facts")
                     for ref in refs:
                         html = edgar.download(ref)
                         source = FilingSource.from_ref(ref, html)
@@ -309,7 +335,7 @@ def ask(
 ) -> None:
     """Answer a question with the LangGraph agent (needs VERITAS_LLM_*)."""
     from veritas.agent.checkpoint import open_checkpointer
-    from veritas.services import make_agent, open_store
+    from veritas.services import make_agent, open_facts, open_store
 
     settings = _settings(ctx)
     if review not in (None, "never", "on_failure", "always"):
@@ -319,13 +345,17 @@ def ask(
         store = open_store(settings)
         if not len(store):
             raise VeritasError("Index is empty. Run 'veritas ingest AAPL' first.")
-        with open_checkpointer(settings.checkpoint_path) as checkpointer:
+        with (
+            open_checkpointer(settings.checkpoint_path) as checkpointer,
+            open_facts(settings) as facts,
+        ):
             agent = make_agent(
                 settings,
                 store,
                 review_policy=review,  # type: ignore[arg-type]
                 rerank=rerank,
                 checkpointer=checkpointer,
+                facts=facts,
             )
             result = agent.invoke(question, thread_id=thread_id)
     except VeritasError as exc:
@@ -345,7 +375,7 @@ def resume(
 ) -> None:
     """Resume a run paused for human review."""
     from veritas.agent.checkpoint import open_checkpointer
-    from veritas.services import make_agent, open_store
+    from veritas.services import make_agent, open_facts, open_store
 
     settings = _settings(ctx)
     if action not in ("approve", "reject", "edit"):
@@ -355,8 +385,11 @@ def resume(
         decision["answer"] = answer or ""
     try:
         store = open_store(settings)
-        with open_checkpointer(settings.checkpoint_path) as checkpointer:
-            agent = make_agent(settings, store, checkpointer=checkpointer)
+        with (
+            open_checkpointer(settings.checkpoint_path) as checkpointer,
+            open_facts(settings) as facts,
+        ):
+            agent = make_agent(settings, store, checkpointer=checkpointer, facts=facts)
             result = agent.resume(thread_id, decision)
     except VeritasError as exc:
         raise _fail(exc) from exc
@@ -372,6 +405,7 @@ def serve(
     port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
 ) -> None:
     """Run the HTTP API (search, ask with SSE streaming, review/resume, /docs)."""
+    _require_extra("serve", "fastapi", "uvicorn")
     import uvicorn
 
     from veritas.api.app import create_app
@@ -387,12 +421,98 @@ def serve(
 
 @app.command("mcp")
 def mcp_cmd(ctx: typer.Context) -> None:
-    """Run the MCP server over stdio (tools: list_sources, search_filings, ask, review_run)."""
-    from veritas.api.app import AppServices
+    """Run the MCP server over stdio (list_sources, search_filings, financial_facts, ask, ...)."""
+    _require_extra("serve", "mcp")
     from veritas.api.mcp_server import build_mcp_server
+    from veritas.api.services import AppServices
 
     settings = _settings(ctx)
-    build_mcp_server(lambda: AppServices.from_settings(settings)).run("stdio")
+    build_mcp_server(
+        lambda: AppServices.from_settings(settings),
+        reload_interval_s=settings.api_reload_interval_s,
+    ).run("stdio")
+
+
+facts_app = typer.Typer(help="Structured financial facts from SEC XBRL (companyfacts).")
+app.add_typer(facts_app, name="facts")
+
+
+@facts_app.command("sync")
+def facts_sync(
+    ctx: typer.Context,
+    tickers: Annotated[list[str] | None, typer.Argument(show_default=False)] = None,
+    preset: Annotated[str | None, typer.Option(help=f"Built-in corpus: {', '.join(PRESETS)}.")] = (
+        None
+    ),
+) -> None:
+    """Download (cached for a day, rate-limited) and store annual XBRL facts."""
+    from veritas.services import make_edgar_client, open_facts
+
+    settings = _settings(ctx)
+    wanted = _resolve_tickers(tickers, None, preset)
+    try:
+        with open_facts(settings) as store, make_edgar_client(settings) as edgar:
+            for ticker in wanted:
+                try:
+                    console.print(f"[cyan]{ticker}[/]: {store.sync(edgar, ticker)} annual facts")
+                except VeritasError as exc:
+                    console.print(f"[yellow]{ticker}: {exc}[/]")
+            console.print(
+                f"[dim]{store.count()} facts stored; SEC requests: {edgar.network_requests}[/]"
+            )
+    except VeritasError as exc:
+        raise _fail(exc) from exc
+
+
+@facts_app.command("get")
+def facts_get(
+    ctx: typer.Context,
+    ticker: Annotated[str, typer.Argument(help="Ticker, e.g. AAPL.")],
+    metric: Annotated[
+        str, typer.Argument(help="Metric (revenue, net_income, ...) or XBRL concept.")
+    ],
+    year: Annotated[list[int] | None, typer.Option("--year", "-y", help="Fiscal year.")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Look up a metric with provenance. 'veritas facts metrics' lists the metric names."""
+    from veritas.services import open_facts
+
+    with open_facts(_settings(ctx)) as store:
+        found = store.lookup(ticker, metric, year or [])
+    if as_json:
+        typer.echo(json.dumps([f.to_dict() for f in found], indent=2))
+        return
+    if not found:
+        raise _fail(
+            VeritasError(f"No {metric!r} facts for {ticker.upper()}; run 'veritas facts sync'.")
+        )
+    table = Table("FY", "Value", "Concept", "Period", "Accession")
+    for f in found:
+        table.add_row(str(f.fiscal_year), f.display, f.concept, f.period, f.accession)
+    console.print(table)
+
+
+@facts_app.command("metrics")
+def facts_metrics() -> None:
+    """List friendly metric names and the XBRL concepts they map to."""
+    from veritas.facts import METRICS
+
+    for name, concepts in METRICS.items():
+        typer.echo(f"{name}: {', '.join(concepts)}")
+
+
+@facts_app.command("concepts")
+def facts_concepts(
+    ctx: typer.Context,
+    ticker: Annotated[str, typer.Argument()],
+    query: Annotated[str, typer.Argument(help="Substring of a concept name or label.")],
+) -> None:
+    """Find XBRL concepts a company reports."""
+    from veritas.services import open_facts
+
+    with open_facts(_settings(ctx)) as store:
+        for concept, label in store.search_concepts(ticker, query):
+            typer.echo(f"{concept}	{label}")
 
 
 eval_app = typer.Typer(help="Evaluation: golden set checks, retrieval and generation metrics.")
@@ -486,14 +606,15 @@ def eval_generation(
     from veritas.eval.dataset import load_dataset
     from veritas.eval.generation import evaluate_generation, generation_markdown
     from veritas.models import build_llm
-    from veritas.services import make_agent, open_store
+    from veritas.services import make_agent, open_facts, open_store
 
     settings = _settings(ctx)
     try:
         store = open_store(settings)
-        agent = make_agent(settings, store, review_policy="never", rerank=rerank)
-        questions = load_dataset(dataset)[:limit]
-        results = evaluate_generation(agent, build_llm(settings), questions)
+        with open_facts(settings) as facts:
+            agent = make_agent(settings, store, review_policy="never", rerank=rerank, facts=facts)
+            questions = load_dataset(dataset)[:limit]
+            results = evaluate_generation(agent, build_llm(settings), questions)
     except VeritasError as exc:
         raise _fail(exc) from exc
     results["model"] = settings.llm_model

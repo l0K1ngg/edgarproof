@@ -39,7 +39,13 @@ def test_lists_tools(settings: Settings, populated: Ingestor, embed: HashEmbeddi
         async with Client(server) as client:
             return [t.name for t in (await client.list_tools()).tools]
 
-    assert set(anyio.run(run)) == {"list_sources", "search_filings", "ask", "review_run"}
+    assert set(anyio.run(run)) == {
+        "list_sources",
+        "search_filings",
+        "financial_facts",
+        "ask",
+        "review_run",
+    }
 
 
 def test_search_and_sources(settings: Settings, populated: Ingestor, embed: HashEmbedding) -> None:
@@ -81,3 +87,26 @@ def test_ask_with_agent(
     assert not res.is_error
     assert res.structured_content["status"] == "answered"
     assert res.structured_content["answer"] == "Taiwan. [E1]"
+
+
+def test_financial_facts_tool(
+    settings: Settings, populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    from veritas.facts import FactsStore, parse_companyfacts
+
+    payload = json.loads(
+        (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
+    )
+    svc = _svc(settings, populated, embed)
+    with FactsStore(tmp_path / "facts.sqlite") as store:
+        store.replace_company("EXRB", "Example Robotics Corp.", parse_companyfacts(payload, "EXRB"))
+        svc.facts = store
+        res = _call(svc, "financial_facts", {"ticker": "EXRB", "metric": "eps_diluted"})
+        assert not res.is_error
+        (fact,) = res.structured_content["facts"]
+        assert fact["display"] == "$0.85 per share"
+        assert fact["fiscal_year"] == 2025
+        missing = _call(svc, "financial_facts", {"ticker": "EXRB", "metric": "nope"})
+        assert missing.is_error
+        svc.facts = None
+        assert _call(svc, "financial_facts", {"ticker": "EXRB", "metric": "revenue"}).is_error

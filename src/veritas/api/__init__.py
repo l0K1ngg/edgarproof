@@ -1,5 +1,24 @@
-"""HTTP API (FastAPI) and MCP server."""
+"""HTTP API (FastAPI, the [serve] extra) and MCP server.
 
-from veritas.api.app import AppServices, create_app
+create_app is imported lazily so that the MCP server and the core package do not need
+FastAPI installed.
+"""
 
-__all__ = ["AppServices", "create_app"]
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from veritas.api.services import AppServices, ServicesHolder
+
+if TYPE_CHECKING:
+    from veritas.api.app import create_app
+
+__all__ = ["AppServices", "ServicesHolder", "create_app"]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "create_app":
+        from veritas.api.app import create_app
+
+        return create_app
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

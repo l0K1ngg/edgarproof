@@ -6,9 +6,12 @@ import operator
 from typing import Annotated, Any, Literal
 
 # pydantic (RunResult) needs typing_extensions.TypedDict on Python < 3.12.
-from typing_extensions import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 Status = Literal["answered", "reviewed", "abstained", "rejected"]
+
+
+Tool = Literal["text", "facts"]
 
 
 class SubQuery(TypedDict):
@@ -16,6 +19,10 @@ class SubQuery(TypedDict):
     tickers: list[str]
     fiscal_years: list[int]
     items: list[str]
+    #: "text" = hybrid search over 10-K text; "facts" = XBRL financial facts lookup.
+    tool: NotRequired[Tool]
+    #: Metric names or XBRL concepts for tool="facts".
+    metrics: NotRequired[list[str]]
 
 
 class Evidence(TypedDict):
@@ -31,6 +38,8 @@ class Evidence(TypedDict):
     char_start: int | None
     char_end: int | None
     text: str
+    #: "text" (a 10-K chunk) or "fact" (an XBRL value); absent in pre-0.4 checkpoints.
+    kind: NotRequired[Literal["text", "fact"]]
 
 
 class Claim(TypedDict):

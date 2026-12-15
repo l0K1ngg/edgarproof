@@ -12,14 +12,18 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
-# Optional extras, e.g. --build-arg VERITAS_EXTRAS=langfuse
-ARG VERITAS_EXTRAS=""
+# Extras (comma-separated): serve = API + MCP, lancedb = vector backend, langfuse, all
+ARG VERITAS_EXTRAS="serve,lancedb"
 COPY pyproject.toml uv.lock README.md LICENSE ./
+# hadolint ignore=SC2046
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-install-project ${VERITAS_EXTRAS:+--extra $VERITAS_EXTRAS}
+    uv sync --locked --no-dev --no-install-project \
+        $(printf -- '--extra %s ' $(echo "$VERITAS_EXTRAS" | tr ',' ' '))
 COPY src ./src
+# hadolint ignore=SC2046
 RUN --mount=type=cache,target=/root/.cache/uv \
-    uv sync --locked --no-dev --no-editable ${VERITAS_EXTRAS:+--extra $VERITAS_EXTRAS}
+    uv sync --locked --no-dev --no-editable \
+        $(printf -- '--extra %s ' $(echo "$VERITAS_EXTRAS" | tr ',' ' '))
 
 # ---- runtime: no compiler, no uv, non-root -------------------------------------------
 FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime

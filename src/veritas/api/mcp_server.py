@@ -1,7 +1,9 @@
 """MCP server (official ``mcp`` SDK, v2 ``MCPServer``) exposing Veritas as agent tools.
 
-Tools: ``list_sources``, ``search_filings`` (no LLM needed), ``ask`` and ``review_run``
-(need VERITAS_LLM_*). Start with ``veritas mcp`` (stdio) and register it in any MCP
+Tools: ``list_sources``, ``search_filings``, ``financial_facts`` (no LLM needed),
+``ask`` and ``review_run`` (need VERITAS_LLM_*). The index is hot-reloaded when
+``veritas ingest`` adds filings, so a running MCP client sees them without a restart.
+Start with ``veritas mcp`` (stdio) and register it in any MCP
 client, e.g. Claude Desktop / Cursor::
 
     {"mcpServers": {"veritas": {"command": "veritas", "args": ["mcp"]}}}
@@ -9,7 +11,6 @@ client, e.g. Claude Desktop / Cursor::
 
 from __future__ import annotations
 
-import threading
 import uuid
 from collections.abc import Callable
 from typing import Literal
@@ -20,28 +21,25 @@ from mcp.server.mcpserver.exceptions import ToolError
 from veritas import __version__
 from veritas.agent.graph import ResearchAgent
 from veritas.agent.result import RunResult
-from veritas.api.app import AppServices
-from veritas.api.schemas import SearchResponse
+from veritas.api.schemas import FactOut, FactsResponse, SearchResponse
+from veritas.api.services import AppServices, ServicesHolder
 from veritas.errors import VeritasError
 from veritas.retrieval.filters import SearchFilters
 
 INSTRUCTIONS = (
     "Veritas answers questions about SEC 10-K filings with verified, span-level citations. "
     "Call list_sources first to see which companies and fiscal years are indexed. Use "
-    "search_filings for raw passages, ask for a verified multi-step answer."
+    "search_filings for raw passages, financial_facts for exact reported numbers "
+    "(revenue, net_income, eps_diluted, ...), ask for a verified multi-step answer."
 )
 
 
-def build_mcp_server(services: Callable[[], AppServices]) -> MCPServer:
+def build_mcp_server(
+    services: Callable[[], AppServices], *, reload_interval_s: float = 2.0
+) -> MCPServer:
     """Create the server; ``services`` is called lazily on the first tool call."""
-    lock = threading.Lock()
-    cache: dict[str, AppServices] = {}
-
-    def svc() -> AppServices:
-        with lock:
-            if "svc" not in cache:
-                cache["svc"] = services()
-            return cache["svc"]
+    holder = ServicesHolder(services, interval_s=reload_interval_s)
+    svc = holder.get
 
     def agent() -> ResearchAgent:
         s = svc()
@@ -74,6 +72,32 @@ def build_mcp_server(services: Callable[[], AppServices]) -> MCPServer:
         )
         hits = svc().retriever.search(query, filters=filters, top_k=max(1, min(top_k, 20)))
         return SearchResponse(query=query, hits=hits)
+
+    @server.tool(title="Financial facts (XBRL)")
+    def financial_facts(
+        ticker: str, metric: str, fiscal_years: list[int] | None = None
+    ) -> FactsResponse:
+        """Exact annual values a company reported in its 10-K XBRL data, with provenance.
+
+        metric is a friendly name (revenue, net_income, operating_income, eps_diluted,
+        total_assets, operating_cash_flow, capital_expenditures, ...) or an XBRL
+        concept such as "us-gaap:MarketableSecuritiesCurrent". Each fact carries the
+        accession number and filing URL of the 10-K that first reported it.
+        """
+        store = svc().facts
+        if store is None:
+            raise ToolError("facts store not configured")
+        found = store.lookup(ticker, metric, fiscal_years or [])
+        if not found:
+            raise ToolError(
+                f"No {metric!r} facts for {ticker.upper()} (unknown metric, or run "
+                "'veritas facts sync')."
+            )
+        return FactsResponse(
+            ticker=ticker.upper(),
+            metric=metric,
+            facts=[FactOut.model_validate(f.to_dict()) for f in found],
+        )
 
     @server.tool(title="Ask (verified answer)")
     def ask(question: str) -> RunResult:

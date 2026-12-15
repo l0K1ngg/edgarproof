@@ -8,6 +8,7 @@ from langgraph.checkpoint.base import BaseCheckpointSaver
 
 from veritas.agent.graph import AgentConfig, ResearchAgent, ReviewPolicy
 from veritas.config import Settings
+from veritas.facts import FactsStore
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.edgar import EdgarClient
 from veritas.ingestion.pipeline import Ingestor
@@ -21,6 +22,11 @@ def open_store(settings: Settings) -> IndexStore:
     return IndexStore(settings.index_dir, settings.embed_id, settings.vector_backend)
 
 
+def open_facts(settings: Settings) -> FactsStore:
+    """The XBRL facts store (created empty if 'veritas facts sync' never ran)."""
+    return FactsStore(settings.facts_path)
+
+
 def make_ingestor(settings: Settings, store: IndexStore) -> Ingestor:
     return Ingestor(
         store=store,
@@ -28,6 +34,7 @@ def make_ingestor(settings: Settings, store: IndexStore) -> Ingestor:
         filings_dir=settings.filings_dir,
         chunk_size=settings.chunk_size,
         chunk_overlap=settings.chunk_overlap,
+        table_mode=settings.table_mode,
     )
 
 
@@ -72,6 +79,7 @@ def make_agent(
     review_policy: ReviewPolicy | None = None,
     rerank: bool = False,
     checkpointer: BaseCheckpointSaver[Any] | None = None,
+    facts: FactsStore | None = None,
 ) -> ResearchAgent:
     """Agent over the hybrid retriever; raises ConfigError when no LLM is configured."""
     llm = build_llm(settings)
@@ -90,5 +98,6 @@ def make_agent(
         config,
         corpus=store.corpus(),
         checkpointer=checkpointer,
+        facts=facts,
         callbacks=tracing_callbacks(settings),
     )

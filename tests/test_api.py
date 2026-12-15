@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import Iterator
 from pathlib import Path
@@ -183,3 +184,127 @@ def test_openapi_documents_endpoints(client: TestClient) -> None:
     assert {"/health", "/v1/search", "/v1/ask", "/v1/ask/stream", "/v1/runs/{thread_id}"} <= set(
         paths
     )
+
+
+def _with_facts(svc: AppServices, tmp_path: Path) -> AppServices:
+    from veritas.facts import FactsStore, parse_companyfacts
+
+    payload = json.loads(
+        (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
+    )
+    svc.facts = FactsStore(tmp_path / "facts.sqlite")
+    svc.facts.replace_company("EXRB", "Example Robotics Corp.", parse_companyfacts(payload, "EXRB"))
+    return svc
+
+
+def test_facts_endpoint(
+    settings: Settings, populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    svc = _with_facts(_services(settings, populated, embed, tmp_path), tmp_path)
+    with TestClient(create_app(settings, services=svc)) as c:
+        assert c.get("/health").json()["facts"] == 8
+        res = c.get(
+            "/v1/facts", params={"ticker": "exrb", "metric": "revenue", "fiscal_year": 2025}
+        )
+        assert res.status_code == 200, res.text
+        body = res.json()
+        assert body["ticker"] == "EXRB"
+        (fact,) = body["facts"]
+        assert fact["value"] == 1.2505e9
+        assert fact["display"] == "$1,250 million"
+        assert fact["accession"] == "0009999999-26-000001"
+        assert fact["source_url"].endswith("-index.htm")
+        assert c.get("/v1/facts", params={"ticker": "EXRB", "metric": "nope"}).json()["facts"] == []
+        assert c.get("/v1/facts", params={"ticker": "EXRB"}).status_code == 422
+    assert svc.facts is not None
+    svc.facts.close()
+    svc.facts = None
+    with TestClient(create_app(settings, services=svc)) as c:
+        assert c.get("/v1/facts", params={"ticker": "X", "metric": "revenue"}).status_code == 503
+
+
+def test_rate_limit_returns_429_with_retry_after(
+    settings: Settings, populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    limited = settings.model_copy(update={"api_rate_limit_per_minute": 2})
+    svc = _services(limited, populated, embed, tmp_path, with_agent=False)
+    with TestClient(create_app(limited, services=svc)) as c:
+        assert c.get("/v1/sources").status_code == 200
+        assert c.get("/v1/sources").status_code == 200
+        blocked = c.get("/v1/sources")
+        assert blocked.status_code == 429
+        assert int(blocked.headers["Retry-After"]) >= 1
+        assert c.get("/health").status_code == 200  # liveness is never limited
+        other_key = c.get("/v1/sources", headers={"Authorization": "Bearer other"})
+        assert other_key.status_code == 200  # buckets are per client
+
+
+def test_token_bucket_refills() -> None:
+    from veritas.api.ratelimit import TokenBucketLimiter, retry_after_header
+
+    now = [0.0]
+    limiter = TokenBucketLimiter(60, clock=lambda: now[0], max_keys=2)
+    for _ in range(60):
+        assert limiter.acquire("a") == 0
+    wait = limiter.acquire("a")
+    assert wait == pytest.approx(1.0)
+    assert retry_after_header(wait) == "1"
+    now[0] += 1.0
+    assert limiter.acquire("a") == 0
+    assert limiter.acquire("b") == 0
+    assert limiter.acquire("c") == 0  # prunes to stay within max_keys
+    assert len(limiter._buckets) <= 2
+    with pytest.raises(ValueError, match="positive"):
+        TokenBucketLimiter(0)
+
+
+def test_hot_reload_picks_up_new_filings(
+    settings: Settings, populated: Ingestor, sample_html: str, sample_source: Any
+) -> None:
+    from veritas.api.services import ServicesHolder
+    from veritas.indexing.store import index_generation
+
+    now = [0.0]
+    holder = ServicesHolder(
+        lambda: AppServices.from_settings(settings), interval_s=1.0, clock=lambda: now[0]
+    )
+    svc = holder.get()
+    assert svc.store.corpus() == {"EXRB": [2025]}
+    assert svc.generation == index_generation(settings.index_dir)
+    # Another process ingests a second filing and persists the index.
+    newer = dataclasses.replace(sample_source, fiscal_year=2026, accession="0009999999-27-000001")
+    populated.ingest_html(sample_html, newer)
+    populated.finalize()
+    assert holder.get() is svc  # within the check interval: no reload
+    now[0] += 1.5
+    fresh = holder.get()
+    assert fresh is not svc
+    assert fresh.store.corpus() == {"EXRB": [2025, 2026]}
+    assert fresh.checkpointer is svc.checkpointer
+    assert holder.reloads == 1
+    now[0] += 1.5
+    assert holder.get() is fresh  # unchanged generation
+    holder.close()
+
+
+def test_failed_reload_keeps_serving(
+    settings: Settings, populated: Ingestor, tmp_path: Path
+) -> None:
+    from veritas.api.services import ServicesHolder
+
+    def boom(_: AppServices) -> AppServices:
+        raise RuntimeError("half-written index")
+
+    now = [0.0]
+    holder = ServicesHolder(
+        lambda: AppServices.from_settings(settings),
+        interval_s=1.0,
+        reload=boom,
+        clock=lambda: now[0],
+    )
+    svc = holder.get()
+    populated.store.persist()  # new generation
+    now[0] += 2
+    assert holder.get() is svc
+    assert holder.reloads == 0
+    holder.close()

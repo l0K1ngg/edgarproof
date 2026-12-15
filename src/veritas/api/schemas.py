@@ -55,3 +55,30 @@ class Health(BaseModel):
     vector_backend: str
     llm_configured: bool
     detail: str = ""
+    index_generation: str | None = None
+    facts: int = 0
+
+
+class FactOut(BaseModel):
+    """One XBRL value with provenance (see veritas.facts.Fact)."""
+
+    ticker: str
+    concept: str
+    label: str
+    fiscal_year: int
+    period_start: str | None
+    period_end: str
+    value: float
+    unit: str
+    display: str
+    form: str
+    accession: str
+    filed: str
+    source_url: str
+    api_url: str
+
+
+class FactsResponse(BaseModel):
+    ticker: str
+    metric: str
+    facts: list[FactOut]
