@@ -4,6 +4,33 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Added (milestone 4)
+- **Exact financial facts from XBRL** (veritas.facts): annual values from SEC companyfacts in a local
+  SQLite store (86k facts for the 20-company corpus), friendly metric aliases (revenue, net_income,
+  eps_diluted, operating_cash_flow, ...) with per-year concept fallback, fiscal years matched to the
+  10-K that reported them, and provenance (accession, filing index URL, concept API URL).
+  veritas facts sync|get|metrics|concepts; ingest also syncs facts (--no-facts to skip).
+- **Agent tool routing**: the planner picks tool="facts" (with metrics) or tool="text" per
+  sub-query; fact evidence is cited as XBRL and falls back to text search when no fact exists.
+- GET /v1/facts and the MCP tool financial_facts.
+- **Hot reload**: ingest writes a manifest generation id (atomic writes); the API and MCP server
+  swap in the new index without a restart and keep serving the old one if a reload fails.
+- **Rate limiting**: per-client-IP token bucket on /v1 routes (VERITAS_API_RATE_LIMIT_PER_MINUTE,
+  429 + Retry-After).
+- Optional markdown rendering of 10-K data tables (VERITAS_TABLE_MODE=markdown), measured and left off.
+- Golden set grown from 78 to 126 questions: 12 Item 1A questions, 8 Item 8 note questions and 28
+  numeric questions whose gold value comes from XBRL and whose printed value is verified in the
+  filing text. New metric value_hit@k for numeric questions.
+
+### Changed (milestone 4)
+- **Lean core install**: FastAPI/uvicorn/MCP moved to the [serve] extra and LanceDB to [lancedb]
+  ([all] for both). VERITAS_VECTOR_BACKEND=auto (new default) uses the index's recorded backend,
+  else LanceDB if installed, else the JSON store. Clean venv: 368 MB core vs 778 MB with
+  [serve,lancedb]. veritas serve/mcp print an install hint when the extra is missing.
+- Financial statements printed on F-pages after Item 15 (CVX, DIS, NFLX, NVDA, ORCL) are now
+  labelled Item 8 instead of Item 15/16.
+- LanceDB queries no longer emit a projection warning on every search.
+
 ### Added (milestone 3)
 - **Embedded LanceDB vector store** behind a pluggable `VectorBackend` (`lancedb` default, `simple` JSON);
   explicit schema, cosine similarity, escaped and whitelisted SQL pre-filters; automatic one-off migration of

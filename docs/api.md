@@ -2,6 +2,8 @@
 
 ## HTTP API (`veritas serve`)
 
+Needs the `serve` extra: `pip install 'veritas-rag[serve]'` (the Docker image includes it).
+
 ```bash
 veritas serve                       # http://127.0.0.1:8000, interactive docs at /docs
 VERITAS_API_KEY=change-me veritas serve --host 0.0.0.0   # require a bearer token
@@ -12,6 +14,7 @@ VERITAS_API_KEY=change-me veritas serve --host 0.0.0.0   # require a bearer toke
 | GET | `/health` | | Liveness, chunk count, backend, whether an LLM is configured (no auth) |
 | GET | `/v1/sources` | | Indexed tickers and fiscal years |
 | POST | `/v1/search` | | Hybrid, BM25 or vector search with ticker, year and Item filters |
+| GET | `/v1/facts?ticker=AAPL&metric=revenue&fiscal_year=2025` | | Annual XBRL values with provenance (accession, filing URL, concept API URL) |
 | POST | `/v1/ask` | yes | Run the agent; returns a `RunResult` (answer, claims, checks, evidence spans, stats) |
 | POST | `/v1/ask/stream` | yes | Same, as server-sent events |
 | GET | `/v1/runs/{thread_id}` | yes | Saved state of a run (e.g. `pending_review`) |
@@ -26,6 +29,34 @@ curl -s localhost:8000/v1/search -H 'content-type: application/json' \
 
 Each hit carries `ticker`, `fiscal_year`, `item`, `source_url` and `char_start`/`char_end`
 into `data/filings/<accession>.txt`, so a citation can be checked mechanically.
+
+Exact reported numbers come from the filer's XBRL data (`veritas facts sync`, or
+automatically during `veritas ingest`):
+
+```bash
+curl -s 'localhost:8000/v1/facts?ticker=AAPL&metric=revenue&fiscal_year=2025'
+# {"ticker": "AAPL", "metric": "revenue", "facts": [{"value": 416161000000.0, "display": "$416,161 million",
+#   "concept": "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "fiscal_year": 2025,
+#   "accession": "0000320193-25-000079", "source_url": "https://www.sec.gov/Archives/edgar/data/320193/...-index.htm", ...}]}
+```
+
+`metric` is a friendly name (`veritas facts metrics` lists them: revenue, net_income,
+operating_income, eps_diluted, total_assets, operating_cash_flow, capital_expenditures, ...)
+or any XBRL concept such as `us-gaap:MarketableSecuritiesCurrent` (`veritas facts concepts AAPL marketable`).
+When a value is repeated in later 10-Ks, the filing that first reported it is the provenance;
+restated values are not surfaced yet.
+
+### Hot reload and rate limiting
+
+- **Hot reload.** `veritas ingest` writes a new `generation` id into `index/manifest.json` after
+  each persist (JSON files are replaced atomically). At most every `VERITAS_API_RELOAD_INTERVAL_S`
+  seconds (default 2, 0 = off) the API and the MCP server compare it with the loaded one and swap
+  in a freshly loaded index; in-flight requests finish on the old one. A failed reload keeps
+  serving the old index and retries. No restart is needed after ingesting filings.
+- **Rate limiting.** An in-process token bucket per client IP on all `/v1` routes:
+  `VERITAS_API_RATE_LIMIT_PER_MINUTE` (default 120, 0 = off); exceeding it returns `429` with
+  `Retry-After`. `/health` is never limited. Behind a reverse proxy every client shares the
+  proxy's IP, so limit there instead (or set the limit to 0).
 
 ### Streaming (SSE)
 
@@ -90,6 +121,7 @@ Uses the official `mcp` Python SDK (v2, `MCPServer`) over stdio.
 | --- | :---: | --- |
 | `list_sources` | | Indexed tickers and fiscal years |
 | `search_filings` | | Hybrid search with optional filters; returns hits with spans |
+| `financial_facts` | | Exact annual XBRL values (`ticker`, `metric`, optional `fiscal_years`) with provenance |
 | `ask` | yes | Verified answer (`RunResult`) |
 | `review_run` | yes | Approve, reject or edit a run paused for review |
 

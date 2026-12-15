@@ -18,11 +18,11 @@
 </div>
 
 > [!IMPORTANT]
-> **当前状态：第 3 / 7 个里程碑（pre-alpha）。**
+> **当前状态：第 4 / 7 个里程碑（pre-alpha）。**
 >
 > **已完成并通过测试：**
-> - 19 家公司共 57 份 10-K 的摄取
-> - 混合检索与**真实的消融实验**
+> - 20 家公司共 60 份 10-K 的摄取，外加 8.6 万条精确的 XBRL 财务数据
+> - 混合检索与**真实的消融实验**（126 题黄金评测集）
 > - 带结论校验和人工审核的 LangGraph Agent
 > - 支持 SSE 的 HTTP API、MCP Server 和 Docker 打包
 >
@@ -39,36 +39,40 @@ Veritas 围绕三个原则构建：
 1. **可审计。** 生成节点必须输出带证据编号的原子结论（claim）。校验节点逐条核对结论与所引原文，
    不被支持的结论会被删除或交给人工审核（LangGraph `interrupt()`）。每个引用都是指向本地保存的
    财报文本的字符区间，可以用程序自动核验。
-2. **可评测。** 78 道题的黄金评测集，每道题都有逐字摘录的证据区间，配合基于字符区间的检索指标和
-   可开关的组件。每个设计决策都有消融实验，负面结果也照实公布（默认的重排序模型反而*拉低*了效果，见下文）。
-3. **本地优先、可插拔。** 摄取、向量化、检索和向量库都能在笔记本 CPU 上运行，不需要任何 API Key。
+2. **可评测。** 126 道题的黄金评测集（含 28 道数值题，标准值来自 XBRL），每道题都有逐字摘录的证据区间，
+   配合基于字符区间的检索指标和可开关的组件。每个设计决策都有消融实验，负面结果也照实公布
+   （Markdown 表格反而*拉低*了效果；重排序对数值题有帮助、对比较题有害，见下文）。
+3. **数字精确，而不是"猜"出来的。** 规划器会把"2025 年营收是多少"这类问题路由到 XBRL 财务数据工具，
+   直接返回公司申报的数值及其 accession 和原始文件链接；文字类问题则走按 Item 标注的混合检索。
+4. **本地优先、可插拔。** 摄取、向量化、检索和向量库都能在笔记本 CPU 上运行，不需要任何 API Key。
    Agent 支持任意 OpenAI 兼容接口（OpenAI、DeepSeek、通义千问、vLLM、Ollama……）。可以通过 CLI、
    REST API 或任意 MCP 客户端使用。
 
 ## 检索消融实验（真实数据）
 
-语料：57 份 10-K（19 家公司 × 3 年，13,462 个 chunk）。题目：[`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl)
-中 66 道可回答题，共 101 个黄金证据区间。实验设置、分题型结果和局限见 [`eval/results/`](eval/results/README.md)。
+语料：60 份 10-K（20 家公司 × 3 年，13,482 个 chunk）。题目：[`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl)
+中 114 道可回答题，共 149 个黄金证据区间，覆盖 Item 1、1A、7、8。实验设置、分题型结果和局限见 [`eval/results/`](eval/results/README.md)。
 
-| 检索方式 | Recall@10（开放） | 证据全命中@10（开放） | MRR@10（开放） | Recall@10（过滤） | MRR@10（过滤） | 每次查询 ms（开放） |
+| 检索方式 | Recall@10（开放） | 证据全命中@10（开放） | MRR@10（开放） | Recall@10（过滤） | 数值命中@5（开放 / 过滤） | 每次查询 ms |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| BM25 | 0.573 | 0.470 | 0.321 | 0.783 | 0.540 | 10 |
-| 向量检索 (bge-small) | 0.679 | 0.591 | 0.403 | 0.778 | 0.554 | 21 |
-| **混合检索 (RRF)** | **0.740** | **0.652** | **0.457** | **0.831** | **0.616** | 18 |
-| 混合 + MiniLM 重排序 | 0.682 | 0.591 | 0.404 | 0.811 | 0.585 | 544 |
+| BM25 | 0.547 | 0.491 | 0.301 | 0.725 | 0.429 / 0.571 | 6 |
+| 向量检索 (bge-small) | 0.560 | 0.509 | 0.328 | 0.696 | 0.357 / 0.536 | 27 |
+| **混合检索 (RRF，默认)** | **0.648** | **0.596** | **0.389** | **0.753** | 0.607 / 0.821 | 18 |
+| 混合 + MiniLM 重排序 | 0.671 | 0.623 | 0.390 | 0.816 | 0.750 / 0.964 | 546 |
 
-- **开放 vs 过滤。**"开放"指不加元数据过滤；"过滤"指用标准答案中的公司和财年过滤，相当于一个完美的规划器。
-- **证据全命中**要求一道题的*所有*黄金证据都出现在前 10 条结果中。
+- **开放 vs 过滤。**"开放"指不加元数据过滤；"过滤"指用标准答案中的公司和财年过滤，相当于一个完美的规划器（召回 +10 个点）。
+- **证据全命中**要求一道题的*所有*黄金证据都出现在前 10 条结果中。**数值命中**（28 道数值题）指前 k 条中有来自正确财报、且包含申报数值的 chunk。
 - **融合有效。** 混合检索优于任一单路检索。
-- **元数据过滤能带来约 9 个点的召回提升。** 这正是 Agent 规划器要争取的空间。
-- **MS MARCO 重排序模型在 10-K 文本上反而降低效果，** 所以默认关闭。
-- **延迟为纯 CPU 测得，含查询向量化。** 切换到 LanceDB 前后，各项质量指标完全一致（[ADR 0002](docs/adr/0002-vector-store.md)）。
+- **重排序的效果取决于题型。** 它提升了数值题（过滤时数值命中@5 0.82 → 0.96），却拉低了比较题
+  （过滤时 Recall@10 0.62 → 0.55），且每次多花约 530 ms，所以默认关闭；数值类子查询改由 XBRL 工具回答。
+- **数字是文本检索的弱项**（数值题开放 Recall@10 仅 0.32），这正是引入财务数据工具的原因。
+- **Markdown 表格反而更差。** 把 10-K 表格渲染成 Markdown 后，混合检索 Recall@10 从 0.677 降到 0.624（112 题配对比较），因此默认仍用扁平行文本。
 
 ## 快速开始（约 5 分钟）
 
 ```bash
 git clone https://github.com/OWNER/veritas && cd veritas
-uv sync                                                        # Python 3.10+，依赖约 1 GB
+uv sync                                                        # 精简核心，Python 3.10+（加 --all-extras 安装 API、MCP、LanceDB）
 export VERITAS_SEC_USER_AGENT="Your Name you@example.com"      # SEC 访问规范要求提供联系方式
 
 uv run veritas ingest AAPL --years 1      # 实测约 20 秒：3 次 SEC 请求 + 下载 65 MB 向量模型
@@ -84,6 +88,22 @@ uv run veritas ask "How did Apple's net sales change, and why?"
 uv run veritas resume <thread-id> --action approve        # 或 reject / edit --answer "..."
 ```
 
+### 安装选项
+
+| 安装方式 | 包含内容 | 干净虚拟环境大小 |
+| --- | --- | ---: |
+| `pip install veritas-rag` | CLI、摄取、混合检索、财务数据、Agent、评测（JSON 向量库） | 368 MB |
+| `pip install 'veritas-rag[serve]'` | + FastAPI/SSE 服务和 MCP Server | |
+| `pip install 'veritas-rag[lancedb]'` | + 嵌入式 LanceDB 向量库 | |
+| `pip install 'veritas-rag[all]'` | 以上全部 | 778 MB |
+
+核心依赖主要是 ONNX 向量化（fastembed、onnxruntime）和 llama-index-core，不含 torch；重排序复用同一运行时，无需额外安装。
+（尚未发布到 PyPI；从源码安装可用 `uv sync --extra serve` 等。）
+
+```bash
+uv run veritas facts get AAPL revenue -y 2025   # 精确的 XBRL 数值 + accession + 原始文件链接
+```
+
 ### 服务化
 
 ```bash
@@ -91,6 +111,9 @@ uv run veritas serve       # REST + SSE：http://127.0.0.1:8000（OpenAPI 文档
 uv run veritas mcp         # stdio MCP Server，可接入 Claude Desktop、Cursor 等客户端
 docker compose up -d       # 容器化运行同一套 API（见 docs/api.md）
 ```
+
+摄取新财报后服务会自动热加载（通过索引 manifest 的 generation），无需重启；`/v1` 接口按客户端 IP 限流。
+`GET /v1/facts` 和 MCP 工具 `financial_facts` 提供 XBRL 财务数据。
 
 每个 `RunResult` 都带有 `stats`：总耗时、LLM 调用次数、输入和输出 token、可选的美元成本，以及每个
 节点的耗时。Langfuse 追踪为可选功能，默认关闭。接口、MCP 工具和安全说明见 [docs/api.md](docs/api.md)。
@@ -110,7 +133,7 @@ uv run veritas eval generation           # 需要 VERITAS_LLM_*
 ```mermaid
 flowchart TD
   Q[问题] --> PL[plan：拆分子查询 + 提取过滤条件]
-  PL -- Send x N --> RT[retrieve：每个子查询并行混合检索]
+  PL -- Send x N --> RT[retrieve：每个子查询并行执行，工具为 text 或 facts]
   RT --> GR{grade：证据是否充分？}
   GR -- 否，仍有重试预算 --> RW[rewrite：改写查询] -- Send x N --> RT
   GR -- 否，预算用尽 --> AB[abstain：拒答]
@@ -138,18 +161,21 @@ flowchart TD
 ## 已知局限
 
 - **还没有回答质量数据。** 评测脚本（`veritas eval generation`）已就绪，需要大模型 Key。
-- **评测集是初版。** 由单人标注，证据偏向 Item 1 中的员工人数类事实。
+- **单人标注。** 文字题由单人标注，28 道数值题由脚本按模板生成（数值来自 XBRL，证据区间已核验），尚无标注一致性数据。
+- **章节布局。** PEP 把财务报表放在 Item 7 内，INTC 不使用标准 Item 布局，这些报表未被标为 Item 8。
+- **财务数据为首次申报值。** 后续重述（restatement）的数值暂不呈现。
 - **只解析 10-K 的 Item。** 暂不支持以附件 13 形式提交年报的银行。
-- **API 服务启动时加载索引。** 摄取新财报后需要重启服务。
+- **单进程服务。** 限流在进程内实现；在反向代理后面只能看到代理 IP，多 worker 部署请在代理层限流。
 
 ## 路线图
 
 - [x] **M1：摄取与混合检索。** EDGAR、Item 解析、增量索引、RRF、重排序、引用、CLI、CI
 - [x] **M2：评测与 Agent 核心。** 57 份财报语料、78 题黄金评测集、检索消融，以及带 CRAG 重试、结论校验、人工审核和 SQLite 检查点的 LangGraph Agent
 - [x] **M3：服务化与可运维。** LanceDB 向量库（索引打开快 42 倍）、FastAPI + SSE、MCP Server、成本和延迟统计、可选 Langfuse、Docker
-- [ ] **M4：生成端基线。** 用大小不同的模型跑 `veritas eval generation`（准确率、拒答、引用命中、成本、延迟）；优化规划器的过滤条件提取；尝试更强的重排序模型
+- [x] **M4：数字与更难的评测。** XBRL 财务数据工具与规划器路由、126 题黄金评测集（Item 1A/7/8 与数值题）、表格渲染消融、F 页报表归入 Item 8、热加载、限流、精简核心 + 可选依赖
+- [ ] **M4.5：生成端基线。** 用大小不同的模型跑 `veritas eval generation`（准确率、拒答、引用命中、成本、延迟），对比开启/关闭财务数据工具；优化规划器的过滤条件提取
 - [ ] **M5：GraphRAG。** 用 `PropertyGraphIndex` 构建实体关系图，作为 Agent 工具，在多跳问题上与 LightRAG、GraphRAG 对比
-- [ ] **M6：更大更难的评测集。** 第二位标注者、Item 1A/7A/8 表格题、提示词注入测试集
+- [ ] **M6：更大更难的评测集。** 第二位标注者、Item 7A 与跨年数值题、数值重述、提示词注入测试集
 - [ ] **M7：完整消融报告与 v0.1 发布**
 
 ## 参与贡献

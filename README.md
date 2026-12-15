@@ -19,11 +19,11 @@ English | [简体中文](README_zh.md)
 </div>
 
 > [!IMPORTANT]
-> **Status: milestone 3 of 7 (pre-alpha).**
+> **Status: milestone 4 of 7 (pre-alpha).**
 >
 > **Built and tested:**
-> - Ingestion of 57 10-Ks from 19 companies
-> - Hybrid retrieval with a **measured ablation**
+> - Ingestion of 60 10-Ks from 20 companies, plus 86k exact XBRL financial facts
+> - Hybrid retrieval with a **measured ablation** on a 126-question golden set
 > - A LangGraph agent with claim verification and human review
 > - An HTTP API with SSE, an MCP server and Docker packaging
 >
@@ -41,44 +41,53 @@ Most RAG demos answer questions. Few can show **where each sentence came from**,
    checks each claim against its cited passages, and unsupported claims are dropped or sent to
    a human (`interrupt()`). Every citation is a character span into the saved filing text, so
    it can be checked mechanically.
-2. **Evaluable.** A 78-question golden set with verbatim gold spans, span-based retrieval
-   metrics, and a switch for every component. Each design choice gets an ablation, negative
-   results included (the default reranker *hurts*; see below).
-3. **Local-first and pluggable.** Ingestion, embeddings, retrieval and the vector store run on
+2. **Evaluable.** A 126-question golden set with verbatim gold spans (including 28 numeric
+   questions whose values come from XBRL), span-based retrieval metrics, and a switch for every
+   component. Each design choice gets an ablation, negative results included (markdown tables
+   *hurt*; the reranker helps numbers but hurts comparisons; see below).
+3. **Exact numbers, not guessed ones.** "What was revenue in 2025?" is routed by the planner to
+   a facts tool over the filer's own XBRL data, which returns the reported value with the
+   accession and filing URL. Prose questions go to hybrid search over Item-labelled text.
+4. **Local-first and pluggable.** Ingestion, embeddings, retrieval and the vector store run on
    a laptop CPU with no API key. Any OpenAI-compatible LLM (OpenAI, DeepSeek, Qwen, vLLM,
    Ollama...) powers the agent. Use it from the CLI, a REST API, or any MCP client.
 
 ## Retrieval ablation (real numbers)
 
-Corpus: 57 10-K filings (19 companies × 3 years, 13,462 chunks). Questions: the 66
-answerable questions in [`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl), with 101
-gold spans. Setup, per-type breakdown and caveats are in [`eval/results/`](eval/results/README.md).
+Corpus: 60 10-K filings (20 companies × 3 years, 13,482 chunks). Questions: the 114 answerable
+questions in [`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl), with 149 gold spans
+across Items 1, 1A, 7 and 8. Setup, per-type breakdown and caveats are in [`eval/results/`](eval/results/README.md).
 
-| Mode | Recall@10 (open) | Evidence hit@10 (open) | MRR@10 (open) | Recall@10 (filtered) | MRR@10 (filtered) | ms/query (open) |
+| Mode | Recall@10 (open) | Evidence hit@10 (open) | MRR@10 (open) | Recall@10 (filtered) | Value hit@5 (numeric, open / filtered) | ms/query |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| BM25 | 0.573 | 0.470 | 0.321 | 0.783 | 0.540 | 10 |
-| Dense (bge-small) | 0.679 | 0.591 | 0.403 | 0.778 | 0.554 | 21 |
-| **Hybrid (RRF)** | **0.740** | **0.652** | **0.457** | **0.831** | **0.616** | 18 |
-| Hybrid + MiniLM rerank | 0.682 | 0.591 | 0.404 | 0.811 | 0.585 | 544 |
+| BM25 | 0.547 | 0.491 | 0.301 | 0.725 | 0.429 / 0.571 | 6 |
+| Dense (bge-small) | 0.560 | 0.509 | 0.328 | 0.696 | 0.357 / 0.536 | 27 |
+| **Hybrid (RRF, default)** | **0.648** | **0.596** | **0.389** | **0.753** | 0.607 / 0.821 | 18 |
+| Hybrid + MiniLM rerank | 0.671 | 0.623 | 0.390 | 0.816 | 0.750 / 0.964 | 546 |
 
 - **Open vs filtered.** *Open* uses no metadata filters. *Filtered* applies the gold ticker and
-  fiscal-year filters, which is what a perfect planner would extract.
+  fiscal-year filters, which is what a perfect planner would extract (+10 points of recall).
 - **Evidence hit** counts a question only if *all* of its gold spans are in the top 10.
+  **Value hit** (28 numeric questions): a top-k chunk of the right filing contains the reported value.
 - **Fusion helps.** Hybrid beats either retriever alone.
-- **Filters add +9 points of recall.** That is the headroom the agent's planner targets.
-- **The MS MARCO reranker hurts on 10-K text,** so it is off by default.
-- **Latency is CPU-only and includes query embedding.** The quality numbers are identical
-  before and after the switch to LanceDB ([ADR 0002](docs/adr/0002-vector-store.md)).
+- **The reranker is type-dependent.** It lifts numeric questions (value hit@5 0.82 → 0.96
+  filtered) but hurts comparison questions (Recall@10 0.62 → 0.55 filtered) and costs ~530 ms, so
+  it stays off; numeric sub-queries go to the XBRL facts tool instead.
+- **Numbers are hard for text retrieval** (numeric Recall@10 0.32 open), which is why the facts
+  tool exists.
+- **Markdown tables hurt.** Rendering 10-K tables as markdown lowered hybrid Recall@10 from 0.677
+  to 0.624 (paired, 112 questions), so flat rows stay the default.
 
 ## Quickstart (about 5 minutes)
 
 ```bash
 git clone https://github.com/OWNER/veritas && cd veritas
-uv sync                                                        # Python 3.10+, about 1 GB of wheels
+uv sync                                                        # lean core, Python 3.10+ (add --all-extras for API, MCP, LanceDB)
 export VERITAS_SEC_USER_AGENT="Your Name you@example.com"      # required by SEC fair-access policy
 
 uv run veritas ingest AAPL --years 1      # about 20 s here: 3 SEC requests + 65 MB embedding model
 uv run veritas search "What are Apple's main products?" -k 3
+uv run veritas facts get AAPL revenue -y 2025   # exact XBRL value + accession + filing URL
 ```
 
 No LLM key is needed for anything above. To ask the agent, point it at any
@@ -91,10 +100,23 @@ uv run veritas ask "How did Apple's net sales change, and why?"
 uv run veritas resume <thread-id> --action approve        # or reject / edit --answer "..."
 ```
 
+### Install options
+
+| Install | What you get | Clean venv size |
+| --- | --- | ---: |
+| `pip install veritas-rag` | CLI, ingestion, hybrid search, facts, agent, evals (JSON vector store) | 368 MB |
+| `pip install 'veritas-rag[serve]'` | + FastAPI/SSE server and MCP server | |
+| `pip install 'veritas-rag[lancedb]'` | + embedded LanceDB vector store (42x faster index open) | |
+| `pip install 'veritas-rag[all]'` | everything above | 778 MB |
+
+Most of the core is the ONNX embedding stack (fastembed, onnxruntime) and llama-index-core; there
+is no torch. The reranker uses the same fastembed runtime, so it needs no extra.
+(The package is not on PyPI yet; from a clone, use `uv sync --extra serve` etc.)
+
 ### Serve it
 
 ```bash
-uv run veritas serve                      # REST + SSE on http://127.0.0.1:8000 (OpenAPI docs at /docs)
+uv run veritas serve                      # REST + SSE on http://127.0.0.1:8000 (OpenAPI docs at /docs), needs [serve]
 uv run veritas mcp                        # MCP over stdio for Claude Desktop, Cursor and other clients
 docker compose up -d                      # same API in a container (see docs/api.md)
 ```
@@ -104,6 +126,10 @@ curl -N localhost:8000/v1/ask/stream -H 'content-type: application/json' \
   -d '{"question": "How did Tesla deliveries change from 2024 to 2025?"}'
 # event: node {"node": "plan", ...}  event: node {"node": "retrieve", ...} ... event: result {RunResult}
 ```
+
+The server picks up re-ingested filings without a restart (hot reload via the index manifest)
+and rate-limits `/v1` routes per client IP. `GET /v1/facts` and the MCP tool `financial_facts`
+expose the XBRL facts.
 
 Every `RunResult` includes `stats`: latency, LLM calls, prompt and completion tokens, optional
 USD cost and per-node timings. Langfuse tracing is optional and off by default. See
@@ -116,6 +142,7 @@ uv run veritas ingest --preset large20 --years 3          # about 30 min on CPU 
 uv run python eval/build_golden.py                        # re-locates every gold quote
 uv run veritas eval check-dataset
 uv run veritas eval retrieval            # and: --filters
+VERITAS_TABLE_MODE=markdown VERITAS_DATA_DIR=data_md uv run veritas ingest --preset large20 --years 3 --no-facts  # table ablation
 uv run veritas eval generation           # needs VERITAS_LLM_*
 ```
 
@@ -124,7 +151,7 @@ uv run veritas eval generation           # needs VERITAS_LLM_*
 ```mermaid
 flowchart TD
   Q[Question] --> PL[plan: sub-queries + filters]
-  PL -- Send x N --> RT[retrieve: hybrid search per sub-query]
+  PL -- Send x N --> RT[retrieve: per sub-query, tool = text or facts]
   RT --> GR{grade: sufficient?}
   GR -- no, budget left --> RW[rewrite queries] -- Send x N --> RT
   GR -- no, budget spent --> AB[abstain]
@@ -137,9 +164,11 @@ flowchart TD
   subgraph DP [Data plane: LlamaIndex]
     I[EDGAR -> iXBRL text -> Item splitter -> IngestionPipeline] --> V[(LanceDB vectors)]
     I --> B[(BM25)]
+    X[EDGAR companyfacts XBRL] --> F[(facts SQLite)]
   end
   RT -.-> V
   RT -.-> B
+  RT -.-> F
   CLI[CLI] --> Q
   API[FastAPI + SSE] --> Q
   MCP[MCP server] --> Q
@@ -148,12 +177,13 @@ flowchart TD
 ```text
 src/veritas/
 ├─ config.py, corpus.py   # settings (VERITAS_* env) and corpus presets
+├─ facts.py               # XBRL companyfacts -> SQLite, metric aliases, provenance
 ├─ models.py              # OpenAI-compatible LLM, scripted FakeLLM, local/hash embeddings
 ├─ ingestion/             # edgar.py (fair-access client), html.py, sections.py, pipeline.py
-├─ indexing/              # store.py (docstore + BM25 + manifest), vectors.py (LanceDB / simple)
+├─ indexing/              # store.py (docstore + BM25 + manifest), vectors.py, lance.py (LanceDB / simple)
 ├─ retrieval/             # hybrid (RRF), filters, rerank
 ├─ agent/                 # LangGraph graph, typed state and RunResult, prompts, structured output
-├─ api/                   # FastAPI app (SSE), MCP server
+├─ api/                   # FastAPI app (SSE), MCP server, hot-reload holder, rate limiter
 ├─ eval/                  # golden dataset, span metrics, retrieval and generation harness
 ├─ observability.py       # optional Langfuse hook
 └─ cli.py                 # ingest, search, ask, resume, serve, mcp, eval ...
@@ -182,19 +212,25 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 
 - **No generation-quality numbers yet.** The harness (`veritas eval generation`) is ready and
   needs an LLM key.
-- **The golden set is a starter set.** It comes from a single annotator, and its evidence skews
-  toward Item 1 workforce facts.
+- **Single annotator.** The prose questions come from one annotator and the 28 numeric
+  questions are templated by a script (values are XBRL-exact and spans verified). No
+  inter-annotator agreement yet.
+- **Section layouts.** PEP prints its financial statements inside Item 7 and INTC uses a
+  non-Item layout, so those statements are not labelled Item 8.
+- **Facts are as originally reported.** Later restatements of a value are not surfaced.
 - **10-K Items only.** Banks that file the annual report as exhibit 13 are not supported yet.
-- **The API server loads the index at startup.** Restart it after ingesting new filings.
+- **Single-process serving.** The rate limiter is in-process and sees the proxy's IP behind a
+  reverse proxy; limit there for multi-worker deployments.
 
 ## Roadmap
 
 - [x] **M1: Ingestion and hybrid retrieval.** EDGAR, Item parsing, incremental index, RRF, rerank, citations, CLI, CI
 - [x] **M2: Evaluation and agent core.** 57-filing corpus; 78-question golden set; retrieval ablation; LangGraph agent with CRAG retry, claim verification, HITL and SQLite checkpoints
 - [x] **M3: Serving and operations.** LanceDB store (42x faster open), FastAPI with SSE, MCP server, run cost and latency accounting, optional Langfuse, Docker
-- [ ] **M4: Generation baseline.** `veritas eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency); planner filter-extraction tuning; a stronger reranker
+- [x] **M4: Numbers and a harder eval.** XBRL facts tool with planner routing, 126-question golden set (Items 1A/7/8, numeric), table-rendering ablation, Item 8 F-page labelling, hot reload, rate limiting, lean core with extras
+- [ ] **M4.5: Generation baseline.** `veritas eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency), facts tool on vs off; planner filter-extraction tuning
 - [ ] **M5: GraphRAG.** `PropertyGraphIndex` for entities and relations, a graph retriever as an agent tool, compared against LightRAG and GraphRAG on multi-hop questions
-- [ ] **M6: Larger and harder eval.** Second annotator, Item 1A/7A/8 table questions, prompt-injection test set
+- [ ] **M6: Larger and harder eval.** Second annotator, Item 7A and multi-year numeric questions, restatements, prompt-injection test set
 - [ ] **M7: Full ablation report and v0.1 release**
 
 ## Related work
