@@ -92,6 +92,7 @@ class _ClaimModel(BaseModel):
 class _Synthesis(BaseModel):
     answerable: bool
     reason: str = ""
+    missing: list[str] = Field(default_factory=list)
     claims: list[_ClaimModel] = Field(default_factory=list)
 
 
@@ -107,11 +108,11 @@ class _Verification(BaseModel):
 
 @dataclass(frozen=True)
 class AgentConfig:
-    max_sub_queries: int = 4
+    max_sub_queries: int = 5
     max_attempts: int = 2  # rewrite rounds after the first retrieval
     per_query_k: int = 5
-    max_evidence: int = 15
-    passage_chars: int = 1500
+    max_evidence: int = 10
+    passage_chars: int = 2600  # a 512-token chunk is about 2,200 characters
     facts_default_years: int = 3  # facts lookups without a year return the latest N
     review_policy: ReviewPolicy = "never"
     input_cost_per_mtok: float | None = None
@@ -150,8 +151,32 @@ def fact_evidence(fact: Fact, query: str) -> Evidence:
     )
 
 
-def compose_answer(claims: Sequence[Claim]) -> str:
-    return " ".join(f"{c['text']} [{', '.join(c['citations'])}]" for c in claims)
+def compose_answer(claims: Sequence[Claim], missing: Sequence[str] = ()) -> str:
+    answer = " ".join(f"{c['text']} [{', '.join(c['citations'])}]" for c in claims)
+    gaps = [m.strip() for m in missing if m.strip()]
+    if gaps:
+        answer += f" Not found in the evidence: {'; '.join(gaps)}."
+    return answer
+
+
+def select_context(evidence: Sequence[Evidence], limit: int) -> list[Evidence]:
+    """At most "limit" evidence items, taken round-robin across the sub-queries.
+
+    Plain truncation would drop every passage of the last sub-queries, which is exactly
+    the second company or year of a comparison.
+    """
+    if len(evidence) <= limit:
+        return list(evidence)
+    groups: dict[str, list[Evidence]] = {}
+    for ev in evidence:
+        groups.setdefault(ev["query"], []).append(ev)
+    picked: list[Evidence] = []
+    depth = 0
+    while len(picked) < limit:
+        layer = [g[depth] for g in groups.values() if depth < len(g)]
+        picked.extend(layer[: limit - len(picked)])
+        depth += 1
+    return picked
 
 
 class ResearchAgent:
@@ -224,7 +249,7 @@ class ResearchAgent:
         return cast(F, node)
 
     def _context(self, state: AgentState) -> list[Evidence]:
-        return list(state.get("evidence", []))[: self.config.max_evidence]
+        return select_context(state.get("evidence", []), self.config.max_evidence)
 
     def _evidence_text(self, state: AgentState) -> str:
         return format_evidence(self._context(state), self.config.passage_chars)
@@ -359,8 +384,12 @@ class ResearchAgent:
             }
         return {
             "claims": claims,
+            "missing": out.missing,
             "llm_calls": calls,
-            "trace": [f"synthesize: {len(claims)} claims"],
+            "trace": [
+                f"synthesize: {len(claims)} claims"
+                + (f", {len(out.missing)} part(s) missing" if out.missing else "")
+            ],
         }
 
     def route_synthesis(self, state: AgentState) -> str:
@@ -463,7 +492,7 @@ class ResearchAgent:
                 }
             return {
                 "status": "reviewed",
-                "answer": compose_answer(claims),
+                "answer": compose_answer(claims, state.get("missing", [])),
                 "trace": ["finalize: approved"],
             }
         kept = [c for i, c in enumerate(claims) if checks.get(i, {"supported": True})["supported"]]
@@ -477,7 +506,7 @@ class ResearchAgent:
         return {
             "status": "answered",
             "claims": kept,
-            "answer": compose_answer(kept),
+            "answer": compose_answer(kept, state.get("missing", [])),
             "trace": [f"finalize: {len(kept)}/{len(claims)} claims kept"],
         }
 
@@ -541,7 +570,7 @@ class ResearchAgent:
             answer=state.get("answer", ""),
             claims=state.get("claims", []),
             checks=state.get("checks", []),
-            evidence=list(state.get("evidence", []))[: self.config.max_evidence],
+            evidence=select_context(state.get("evidence", []), self.config.max_evidence),
             pending_review=pending,
             reason=state.get("grade_reason", ""),
             attempts=state.get("attempts", 0),

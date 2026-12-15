@@ -106,7 +106,7 @@ class Settings(BaseSettings):
     # --- agent ------------------------------------------------------------------------
     agent_max_attempts: int = Field(default=2, ge=0, description="Query-rewrite rounds.")
     agent_per_query_k: int = Field(default=5, gt=0)
-    agent_max_evidence: int = Field(default=15, gt=0)
+    agent_max_evidence: int = Field(default=10, gt=0)
     agent_review_policy: Literal["never", "on_failure", "always"] = "on_failure"
 
     # --- observability ----------------------------------------------------------------

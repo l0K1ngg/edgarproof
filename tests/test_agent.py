@@ -512,3 +512,58 @@ def test_facts_tool_defaults_to_latest_years_and_falls_back_to_text(
     # No facts store configured at all: also text.
     plain = ResearchAgent(FakeLLM(), HybridRetriever(populated.store, embed))
     assert plain.retrieve({"sub_query": sq})["trace"][0].startswith("retrieve")
+
+
+def _ev(nid: str, query: str) -> Evidence:
+    return Evidence(
+        node_id=nid, query=query, score=1.0, ticker="X", fiscal_year=1, item="1",
+        item_title="", accession="", source_url="", char_start=None, char_end=None, text=nid,
+    )  # fmt: skip
+
+
+def test_select_context_is_round_robin_across_sub_queries() -> None:
+    from edgarproof.agent.graph import select_context
+
+    evidence = [_ev(f"a{i}", "A") for i in range(4)] + [_ev(f"b{i}", "B") for i in range(4)]
+    assert [e["node_id"] for e in select_context(evidence, 8)] == [e["node_id"] for e in evidence]
+    picked = [e["node_id"] for e in select_context(evidence, 4)]
+    assert picked == ["a0", "b0", "a1", "b1"]  # plain truncation would give a0..a3 only
+
+
+def test_partial_answer_names_the_missing_parts(populated: Ingestor, embed: HashEmbedding) -> None:
+    partial = json.dumps(
+        {
+            "answerable": True,
+            "missing": ["employee headcount at year end"],
+            "claims": [{"text": "EXRB uses a Taiwan contract manufacturer.", "citations": ["E1"]}],
+        }
+    )
+    agent, _ = make_agent(populated, embed, {**HAPPY, "TASK: SYNTHESIZE": [partial]})
+    out = agent.invoke("Who makes the chassis and how many employees are there?")
+    assert out.status == "answered"
+    assert out.answer.endswith("[E1] Not found in the evidence: employee headcount at year end.")
+    assert len(out.claims) == 1
+
+
+def test_prompts_ask_for_per_period_subqueries_and_partial_answers() -> None:
+    from edgarproof.agent import prompts
+
+    assert "one\n  sub-query per company and period" in prompts.PLAN
+    assert "text" in prompts.PLAN and "headcount" in prompts.PLAN
+    assert '"missing"' in prompts.SYNTHESIZE
+
+
+def test_comparison_plan_with_per_year_filters_retrieves_each_period(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    plan = json.dumps(
+        {
+            "sub_queries": [
+                {"query": "supplier risk", "tickers": ["EXRB"], "fiscal_years": [2025]},
+                {"query": "supplier risk", "tickers": ["EXRB"], "fiscal_years": [2024]},
+            ]
+        }
+    )
+    agent, _ = make_agent(populated, embed, {**HAPPY, "TASK: PLAN": [plan]})
+    out = agent.invoke("How did supplier risk change from 2024 to 2025?")
+    assert sum(t.startswith("retrieve") for t in out.trace) == 2

@@ -92,6 +92,7 @@ class AgentState(TypedDict, total=False):
     sufficient: bool
     grade_reason: str
     claims: list[Claim]
+    missing: list[str]
     checks: list[ClaimCheck]
     answer: str
     status: Status
