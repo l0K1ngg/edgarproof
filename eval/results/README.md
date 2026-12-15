@@ -95,4 +95,72 @@ at 10). We kept the stricter gold.
 - Section labels: PEP prints its statements inside Item 7 and INTC uses a non-Item layout, so
   some of their statements are not labelled Item 8.
 - The facts store reports the value as originally filed; later restatements are not surfaced.
-- No generation metrics yet. They need an LLM key; see `edgarproof eval generation`.
+- Generation metrics exist only for a small local model (below), on a 50-question sample, judged by that same model.
+
+## Generation results: local small model (baseline)
+
+First end-to-end numbers for the agent, from a small open model on CPU, **not a frontier model**.
+Treat them as a floor that a stronger model should clear, not as what EdgarProof can do.
+
+- **Model.** Qwen3-4B-Instruct-2507, Q4_K_M GGUF, served by `llama-server` (OpenAI-compatible,
+  `--parallel 1`, 16k context). The same model plans, synthesizes, verifies and judges.
+- **Hardware.** 8 vCPU Intel Xeon, 15 GB RAM, no GPU (8 inference threads).
+- **Sample.** 50 of the 126 golden questions, a deterministic stratified sample (at least 8 per
+  type): 17 single-hop, 8 multi-hop, 8 comparison, 9 numeric, 8 unanswerable. Command:
+  `edgarproof eval generation --sample 40 --name generation_local` (the 40 requested becomes 50 because
+  of the 8-per-type floor). Agent settings: hybrid retrieval, no rerank, human review off.
+- **Scoring.** Numeric questions are scored by a deterministic value match against the XBRL gold.
+  Others are scored by the LLM judge, except that abstaining on an answerable question is always
+  wrong. Abstaining on an unanswerable question is right.
+
+| Question type | n | Correct | Abstained | Citation hit (text answers) | Claims supported | Mean latency (s) | LLM calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| single_hop | 17 | 11/17 (65%) | 6 | 6/9 | 27/30 | 115 | 4.2 |
+| multi_hop | 8 | 4/8 (50%) | 4 | 3/3 | 13/14 | 144 | 4.1 |
+| comparison | 8 | 2/8 (25%) | 6 | 2/2 | 7/7 | 176 | 4.1 |
+| numeric | 9 | 9/9 (100%) | 0 | n/a | 9/9 | 24 | 4 |
+| unanswerable | 8 | 8/8 (100%) | 8 | n/a | 0/0 | 174 | 4 |
+| **all** | 50 | 34/50 (68%) | 24 | 0.79 | 56/60 | 122 | 4.1 |
+
+Overall: **68% correct** (62% on the 42 answerable
+questions), **8/8 correct abstentions** on unanswerable questions, but
+**16/42 (38%) false abstentions** on answerable ones. Citation hit
+is 0.79 (a text answer cites a span that overlaps a gold span; answers grounded in XBRL facts are
+excluded). Claim support is 93%. Latency was 130 s median and
+236 s p95 per question, with 4.1 LLM calls and about 9,055 tokens per
+question. No money was spent (local model).
+
+**Facts-tool ablation** (the same 9 numeric questions with and without the XBRL facts tool):
+
+| Numeric questions (n=9) | Correct | Value match | Abstained | Mean latency (s) | Mean tokens |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| With XBRL facts tool (default) | 9/9 | 9/9 | 0 | 24 | 1,977 |
+| Text retrieval only (`--no-facts`) | 6/9 | 6/9 | 2 | 101 | 8,600 |
+
+Without the facts tool the small model abstained on 2 numeric questions and quoted a wrong figure on 1
+(R&D expense taken from the text). With it, every numeric answer matched the XBRL value, in about a
+quarter of the time and a fifth of the tokens.
+
+How to read this:
+
+- **The strengths are the guarantees.** The verifier never let a fabricated answer through on the
+  unanswerable questions, and the agent is cautious: every question it answered was judged correct.
+  The cost of that caution is the 38% false-abstention rate. The 4B model often plans
+  weak sub-queries or fails verification on multi-document comparisons (25% correct).
+- **Small samples.** 8 to 17 questions per type, so each per-type rate has a wide interval. The sample is
+  fixed, so the run is reproducible, but differences of a few questions are noise.
+- **Self-judging.** The judge is the same 4B model, which is lenient. Only the numeric score is
+  independent of it. A second, stronger judge and a larger model are the obvious next runs.
+- **Rescoring note.** The first pass of this run predates the rule "abstaining on an answerable
+  question is wrong", and the judge had credited 16 abstentions. The saved outputs were re-scored
+  offline with `edgarproof eval rescore eval/results/generation_local.json` (no LLM calls), which
+  dropped overall accuracy from 90% to 68%. The ablation run already used the corrected rule.
+
+Raw outputs: [`eval/results/generation_local.json`](generation_local.json) and
+[`generation_local_nofacts_numeric.json`](generation_local_nofacts_numeric.json).
+
+### Demo
+
+Recorded with the same local model ([asciicast](../../docs/assets/ask.cast)): a numeric question answered from XBRL facts in about 29 s, then a text question answered from retrieved spans in about 73 s.
+
+<img src="../../docs/assets/ask.gif" alt="edgarproof ask: a numeric question answered from XBRL facts, then a text question answered with span citations" width="760">

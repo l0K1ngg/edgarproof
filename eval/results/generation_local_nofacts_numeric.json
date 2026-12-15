@@ -1,0 +1,234 @@
+{
+  "summary": {
+    "n": 9,
+    "accuracy": 0.6666666666666666,
+    "accuracy_answerable": 0.6666666666666666,
+    "correct_abstention_rate": null,
+    "false_abstention_rate": 0.2222222222222222,
+    "citation_hit_rate": 0.14285714285714285,
+    "claim_support_rate": 0.5833333333333334,
+    "mean_llm_calls": 4,
+    "mean_tokens": 8600.333333333334,
+    "total_cost_usd": null,
+    "latency_p50_s": 77.0878174669997,
+    "latency_p95_s": 206.7929233169998,
+    "errors": 0,
+    "value_match_rate": 0.6666666666666666,
+    "accuracy_by_type": {
+      "numeric": 0.6666666666666666
+    }
+  },
+  "per_question": [
+    {
+      "id": "v01",
+      "type": "numeric",
+      "answerable": true,
+      "status": "abstained",
+      "answer": "I could not find sufficient evidence in the indexed filings to answer this. (The evidence does not contain any specific data on Apple's capital expenditures (property and equipment purchases) for fiscal 2026. While the documents reference financial items such as deferred tax assets, lease liabilities, and purchase obligations, none directly state or quantify capital expenditures. The relevant information\u2014such as property and equipment purchases or capital spending\u2014is missing from the provided data.)",
+      "correct": 0,
+      "value_match": false,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "abstained on an answerable question",
+      "citation_hit": false,
+      "claims_supported": 0,
+      "claims_checked": 0,
+      "llm_calls": 4,
+      "prompt_tokens": 7573,
+      "completion_tokens": 1110,
+      "cost_usd": null,
+      "latency_s": 112.67674888500187,
+      "error": ""
+    },
+    {
+      "id": "v05",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "Disney's total revenues for fiscal 2024 were $91.4 billion. [E2]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant answer states that Disney's total revenues for fiscal 2024 were $91.4 billion, which is equivalent to $91,400 million. The reference answer states $91,361 million. While the values are very close, there is a slight discrepancy in the exact number. However, the assistant's answer is within a reasonable rounding of the actual figure (91,361 million to 91,400 million), and the key fact\u2014that Disney's total revenues were approximately $91.4 billion\u2014is correctly captured. Since the question asks for total revenues and the assistant provides a numerically accurate approximation (with rounding), and no false premise is presented, the answer is considered correct in spirit and context, especially given typical reporting practices. Therefore, the score is 1.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 1,
+      "llm_calls": 4,
+      "prompt_tokens": 5690,
+      "completion_tokens": 371,
+      "cost_usd": null,
+      "latency_s": 57.994701185998565,
+      "error": ""
+    },
+    {
+      "id": "v07",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "Johnson & Johnson's diluted earnings per share for fiscal 2025 was $11.03. [E1]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant correctly states Johnson & Johnson's diluted earnings per share for fiscal 2025 as $11.03, which matches the reference answer in both value and format. The reference specifies the source as XBRL EarningsPerShareDiluted and prints it as 11.03, and the assistant's answer includes the correct number and context, even though it references [E1] (which is not evaluated here). Since the key fact is accurately provided and the number matches, the answer is correct.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 1,
+      "llm_calls": 4,
+      "prompt_tokens": 6778,
+      "completion_tokens": 339,
+      "cost_usd": null,
+      "latency_s": 69.47681048099912,
+      "error": ""
+    },
+    {
+      "id": "v12",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "The research and development expense in fiscal year 2026 includes a 29% increase in compensation and benefits expense and a 79% increase in compute and infrastructure costs. [E1]",
+      "correct": 0,
+      "value_match": false,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant answer does not provide the actual amount NVIDIA spent on research and development in fiscal 2026. Instead, it only mentions percentage increases in compensation and infrastructure costs, which are not the requested figure. The reference answer explicitly states the amount as $18,497 million, a fact missing in the assistant's response. Therefore, the assistant fails to include the key factual information required by the question.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 3,
+      "llm_calls": 4,
+      "prompt_tokens": 6932,
+      "completion_tokens": 660,
+      "cost_usd": null,
+      "latency_s": 107.14724747199944,
+      "error": ""
+    },
+    {
+      "id": "v16",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "The capital expenditures for fiscal 2026 are $26,642 million, as derived from the consolidated capital expenditures table in Evidence E4. [E4]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant correctly identifies the amount of $26,642 million for Walmart's capital expenditures in fiscal 2026, which matches the reference answer exactly. The source cited (Evidence E4) is plausible and consistent with the context, even though the specific reference to XBRL data is not explicitly stated. Since the key fact (the amount) is accurate and the question is answerable, the answer is correct and contains the key facts.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 4,
+      "llm_calls": 4,
+      "prompt_tokens": 7447,
+      "completion_tokens": 992,
+      "cost_usd": null,
+      "latency_s": 136.41094908399828,
+      "error": ""
+    },
+    {
+      "id": "v20",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "Walmart's total assets at the end of fiscal 2026 were $284,668 million. [E1, E3]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant answer correctly states Walmart's total assets at the end of fiscal 2026 as $284,668 million, which matches the reference answer in both value and format. The citation [E1, E3] is not required for correctness, as the key fact is accurately provided. The wording and numerical value align exactly with the reference.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 1,
+      "llm_calls": 4,
+      "prompt_tokens": 7759,
+      "completion_tokens": 322,
+      "cost_usd": null,
+      "latency_s": 77.0878174669997,
+      "error": ""
+    },
+    {
+      "id": "v23",
+      "type": "numeric",
+      "answerable": true,
+      "status": "abstained",
+      "answer": "I could not find sufficient evidence in the indexed filings to answer this. (The evidence provides detailed information about Meta's long-lived assets by geographic area (e.g., total long-lived assets of $136,268 million as of December 31, 2024), but does not specify total assets (which include current assets, intangible assets, goodwill, and other components). The data includes long-lived assets (property and equipment, net and operating lease right-of-use assets), goodwill, and intangible assets, but total assets are not directly calculated or reported. Without a comprehensive breakdown of all asset categories, the total assets cannot be derived from the given evidence.)",
+      "correct": 0,
+      "value_match": false,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "abstained on an answerable question",
+      "citation_hit": false,
+      "claims_supported": 0,
+      "claims_checked": 0,
+      "llm_calls": 4,
+      "prompt_tokens": 16213,
+      "completion_tokens": 1090,
+      "cost_usd": null,
+      "latency_s": 206.7929233169998,
+      "error": ""
+    },
+    {
+      "id": "v25",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "Microsoft's net income for fiscal 2025 was $101,832 million. [E3]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant correctly states Microsoft's net income for fiscal 2025 as $101,832 million, which matches the reference answer in both value and format. The reference specifies the value as $101,832 million (XBRL NetIncomeLoss; printed as 101,832), and the assistant provides the same numerical value, even though it includes a citation [E3] which is not present in the reference. Since the key fact (net income amount) is accurate and matches exactly, and the question is answerable, the score is 1.",
+      "citation_hit": false,
+      "claims_supported": 1,
+      "claims_checked": 1,
+      "llm_calls": 4,
+      "prompt_tokens": 6778,
+      "completion_tokens": 320,
+      "cost_usd": null,
+      "latency_s": 74.49991774000227,
+      "error": ""
+    },
+    {
+      "id": "v26",
+      "type": "numeric",
+      "answerable": true,
+      "status": "answered",
+      "answer": "Microsoft's total assets at the end of fiscal 2026 were $758,376 million. [E2]",
+      "correct": 1,
+      "value_match": true,
+      "tools": [
+        "text"
+      ],
+      "judge_reason": "The assistant correctly states Microsoft's total assets at the end of fiscal 2026 as $758,376 million, which matches the reference answer in both value and format. The mention of '[E2]' does not affect the factual accuracy, as it likely refers to a source tag and does not introduce error. The number and key fact are consistent with the reference.",
+      "citation_hit": true,
+      "claims_supported": 1,
+      "claims_checked": 1,
+      "llm_calls": 4,
+      "prompt_tokens": 6738,
+      "completion_tokens": 291,
+      "cost_usd": null,
+      "latency_s": 66.37000389800232,
+      "error": ""
+    }
+  ],
+  "model": "qwen3-4b-instruct-2507",
+  "facts_tool": false,
+  "question_ids": [
+    "v01",
+    "v05",
+    "v07",
+    "v12",
+    "v16",
+    "v20",
+    "v23",
+    "v25",
+    "v26"
+  ]
+}
