@@ -1,0 +1,211 @@
+{
+  "note": "No disagreements were found, so there is no corrective patch for wrong answers/spans. Entries below are optional minor clean-ups (span boundary, units, wording, alternative valid spans). The golden set itself was NOT edited.",
+  "disagreements": [],
+  "ambiguous": [],
+  "minor_fixes": [
+    {
+      "id": "s09",
+      "severity": "minor",
+      "issue": "Gold span is a bare table row; the unit (thousands) and the year columns are not in the span, so the span alone does not support '301.6 million' or 'up 16%' without the table header.",
+      "proposed_change": "Optionally extend the span to include the table header line, or add a note 'table in thousands; columns 2024/2023/2022'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "s13",
+      "severity": "minor",
+      "issue": "Gold span is a table row ('Total net sales $ 416,161 6 % $ 391,035 ...') with no unit ('in millions') or column headers; the same row also occurs once more in the filing (alt span).",
+      "proposed_change": "Note in the record that the table is in millions; optionally register the second occurrence as an alternative span.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "s15",
+      "severity": "minor",
+      "issue": "Question has no fiscal year; the identical sentence appears in other KO 10-Ks (FY2023 0000021344-24-000009, FY2025 0001628280-26-010047) so open (unfiltered) retrieval of those chunks is counted as a miss although the answer is identical.",
+      "proposed_change": "Add the alternative evidence spans from the other-year filings, or put 'in its fiscal 2024 10-K' in the question.",
+      "add_alt_evidence_accessions": [
+        "0000021344-24-000009",
+        "0001628280-26-010047"
+      ]
+    },
+    {
+      "id": "s16",
+      "severity": "minor",
+      "issue": "Year-agnostic question; identical table row exists in the Tesla FY2023 (0001628280-24-002390) and FY2025 (0001628280-26-003952) 10-Ks, so those chunks are equally valid but not credited in open retrieval.",
+      "proposed_change": "Add alt spans from the FY2023/FY2025 filings or add 'in its 2024 10-K' to the question.",
+      "add_alt_evidence_accessions": [
+        "0001628280-24-002390",
+        "0001628280-26-003952"
+      ]
+    },
+    {
+      "id": "s19",
+      "severity": "minor",
+      "issue": "Year-agnostic question; the identical sentence is in the KO FY2025 10-K (0001628280-26-010047), not credited in open retrieval.",
+      "proposed_change": "Add alt span (KO FY2025) or name the fiscal year in the question.",
+      "add_alt_evidence_accessions": [
+        "0001628280-26-010047"
+      ]
+    },
+    {
+      "id": "s20",
+      "severity": "minor",
+      "issue": "Year-agnostic question; identical sentence in JNJ FY2023 (0000200406-24-000013) and FY2025 (0000200406-26-000016) 10-Ks; the sentence also occurs 3 times within the FY2024 filing.",
+      "proposed_change": "Add alt spans or add the fiscal year to the question.",
+      "add_alt_evidence_accessions": [
+        "0000200406-24-000013",
+        "0000200406-26-000016"
+      ]
+    },
+    {
+      "id": "s21",
+      "severity": "minor",
+      "issue": "Year-agnostic question; identical sentence in AMZN FY2023 (0001018724-24-000008) and FY2025 (0001018724-26-000004) 10-Ks and 4 times within FY2024 filing.",
+      "proposed_change": "Add alt spans or add the fiscal year to the question.",
+      "add_alt_evidence_accessions": [
+        "0001018724-24-000008",
+        "0001018724-26-000004"
+      ]
+    },
+    {
+      "id": "s26",
+      "severity": "minor",
+      "issue": "Year-agnostic question; the same sentence appears in the MSFT FY2024 10-K (0000950170-24-087843).",
+      "proposed_change": "Add alt span or add 'in its fiscal 2025 10-K'.",
+      "add_alt_evidence_accessions": [
+        "0000950170-24-087843"
+      ]
+    },
+    {
+      "id": "m02",
+      "severity": "minor",
+      "issue": "The delivered-vehicles span starts at 'delivered approximately 1,789,000 consumer vehicles' and omits 'In 2024, we produced ... and'; the year is outside the span. (Both hops are in the same filing.)",
+      "proposed_change": "Extend the span to the full sentence 'In 2024, we produced approximately 1,773,000 consumer vehicles and delivered approximately 1,789,000 consumer vehicles.'",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "m05",
+      "severity": "minor",
+      "issue": "Second span ('account for 2.2 billion of the estimated 65 billion servings...') lacks its subject (trademarked beverages) and the sentence occurs more than once; year-agnostic (same text in KO FY2023 and FY2025).",
+      "proposed_change": "Extend span to the full sentence, add alt spans or the fiscal year.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "m06",
+      "severity": "minor",
+      "issue": "Employee-count span starts at 'the Company had approximately 166,000...' and omits the date; cybersecurity span is cut mid-sentence.",
+      "proposed_change": "Use full sentences for both spans.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "m08",
+      "severity": "minor",
+      "issue": "First span is the tail fragment 'deploying our AMD Instinct MI300X GPU accelerators.' and omits the clause that says this drove Data Center demand.",
+      "proposed_change": "Extend span back to 'The demand for our Data Center AI accelerator products was very strong ...'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "m09",
+      "severity": "minor",
+      "issue": "Second span is '27,100 were engaged in research and development' and omits the subject/denominator ('approximately 36,000 employees'); the Blackwell sentence also occurs twice in the filing.",
+      "proposed_change": "Extend span to 'As of the end of fiscal year 2025, we had approximately 36,000 employees in 38 countries; 27,100 were engaged in research and development'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "m13",
+      "severity": "minor",
+      "issue": "Employee span 'have approximately 138,100 employees worldwide' has no subject/year (fragment of the first sentence of Item 1) and occurs 3 times in the filing; segment sentence also repeated in other years.",
+      "proposed_change": "Extend span to the full sentence beginning 'Johnson & Johnson and its subsidiaries (the Company) have approximately ...'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "c09",
+      "severity": "minor",
+      "issue": "Both spans are the fragment 'have approximately N employees worldwide' without the company name/period, and each fragment occurs 3 times within its filing.",
+      "proposed_change": "Extend spans to the full sentence from 'Johnson & Johnson and its subsidiaries (the Company) have ...'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "c14",
+      "severity": "minor",
+      "issue": "Metrics are not defined identically: Microsoft reports people employed 'on a full-time basis', Apple reports full-time equivalents; Apple span fragment also lacks the date. The conclusion is robust to this.",
+      "proposed_change": "Reword the question to 'Which reported the larger workforce figure (Apple full-time equivalents vs Microsoft full-time employees)?' or note the definitional difference.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "s31",
+      "severity": "minor",
+      "issue": "Year-agnostic question; identical sentence in PFE FY2023 (0000078003-24-000039) and FY2025 (0000078003-26-000026) 10-Ks.",
+      "proposed_change": "Add alt spans or add the fiscal year.",
+      "add_alt_evidence_accessions": [
+        "0000078003-24-000039",
+        "0000078003-26-000026"
+      ]
+    },
+    {
+      "id": "r04",
+      "severity": "minor",
+      "issue": "Question uses the undefined abbreviation 'WBD' (Warner Bros. Discovery); the answerer must infer it.",
+      "proposed_change": "Rewrite as 'the Warner Bros. Discovery (WBD) transaction'.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "r05",
+      "severity": "minor",
+      "issue": "Gold span ends mid-sentence at 'of U.S.' and omits 'net sales in 2025'; the identical sentence also occurs in the Costco FY2026 10-K (0000909832-26-000093) and the question has no fiscal year.",
+      "proposed_change": "Extend span to '...26% of U.S. net sales in 2025.'; add alt span from FY2026 or add year to question.",
+      "add_alt_evidence_accessions": [
+        "0000909832-26-000093"
+      ]
+    },
+    {
+      "id": "r11",
+      "severity": "minor",
+      "issue": "Year-agnostic question; the identical sentence is in the AMD FY2024 10-K (0000002488-25-000012).",
+      "proposed_change": "Add alt span or add the fiscal year.",
+      "add_alt_evidence_accessions": [
+        "0000002488-25-000012"
+      ]
+    },
+    {
+      "id": "r12",
+      "severity": "minor",
+      "issue": "Year-agnostic question; identical sentence in Meta FY2023 (0001326801-24-000012) and FY2024 (0001326801-25-000017) 10-Ks.",
+      "proposed_change": "Add alt spans or add 'in its 2025 10-K'.",
+      "add_alt_evidence_accessions": [
+        "0001326801-24-000012",
+        "0001326801-25-000017"
+      ]
+    },
+    {
+      "id": "n02",
+      "severity": "minor",
+      "issue": "Identical sentence in Walmart FY2024 (0000104169-24-000056), FY2025 (0000104169-25-000021) and FY2026 10-Ks; gold lists only FY2026, so the same fact in the other two filings is not credited in open retrieval.",
+      "proposed_change": "Add alt spans from FY2024/FY2025 filings.",
+      "add_alt_evidence_accessions": [
+        "0000104169-24-000056",
+        "0000104169-25-000021"
+      ]
+    },
+    {
+      "id": "n03",
+      "severity": "minor",
+      "issue": "Gold span reads '$1,878 and $1,612' with no unit; 'million' comes from the statement header, not the span.",
+      "proposed_change": "Note unit (millions) in the record or extend span to include the surrounding sentence/table header.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "v04",
+      "severity": "minor",
+      "issue": "Costco's balance sheet labels the line 'TOTAL EQUITY' (no 'stockholders' wording). Value equals XBRL StockholdersEquity because noncontrolling interests are nil, so the answer is right, but the span label does not literally match the question wording.",
+      "proposed_change": "Add a note that Costco has no NCI so total equity == shareholders' equity.",
+      "add_alt_evidence_accessions": []
+    },
+    {
+      "id": "v10",
+      "severity": "minor",
+      "issue": "Netflix reports in thousands; the gold answer says '$10,981 million (printed as 10,981,201)' which silently changes scale; the span row has no unit and numeric text_value is 10,981,201.",
+      "proposed_change": "State '10,981,201 thousand = $10,981.2 million' in the answer and keep text_value/unit consistent.",
+      "add_alt_evidence_accessions": []
+    }
+  ]
+}
