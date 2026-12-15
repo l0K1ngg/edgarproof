@@ -133,7 +133,10 @@ def build_section_documents(text: str, source: FilingSource) -> list[Document]:
     """One Document per 10-K Item, with provenance metadata."""
     docs: list[Document] = []
     excluded = list(AUDIT_KEYS)
+    seen: dict[str, int] = {}
     for sec in sections_with_fallback(text):
+        n = seen[sec.item] = seen.get(sec.item, 0) + 1
+        suffix = "" if n == 1 else f"-{n}"  # Item 8 may have a stub and F-pages
         meta: dict[str, str | int] = {
             "ticker": source.ticker,
             "company": source.company,
@@ -150,7 +153,7 @@ def build_section_documents(text: str, source: FilingSource) -> list[Document]:
         }
         docs.append(
             Document(
-                id_=f"{source.accession}::item-{sec.item}",
+                id_=f"{source.accession}::item-{sec.item}{suffix}",
                 text=sec.text,
                 metadata=meta,
                 excluded_embed_metadata_keys=excluded,

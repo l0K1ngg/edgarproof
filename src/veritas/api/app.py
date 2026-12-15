@@ -69,13 +69,16 @@ def authorize(
 
 
 def rate_limit(request: Request) -> None:
-    """Token bucket per API key (or client IP); 429 with Retry-After when exhausted."""
+    """Token bucket per client IP; 429 with Retry-After when exhausted.
+
+    Keyed by IP, not by the Authorization header: without VERITAS_API_KEY any token
+    is accepted, so per-token buckets could be bypassed by rotating tokens. Behind a
+    reverse proxy all clients share the proxy's IP; rate-limit at the proxy instead.
+    """
     limiter: TokenBucketLimiter | None = request.app.state.limiter
     if limiter is None:
         return
-    auth = request.headers.get("authorization", "")
-    key = f"key:{auth[-16:]}" if auth else f"ip:{request.client.host if request.client else '?'}"
-    wait = limiter.acquire(key)
+    wait = limiter.acquire(request.client.host if request.client else "unknown")
     if wait > 0:
         raise HTTPException(
             status.HTTP_429_TOO_MANY_REQUESTS,

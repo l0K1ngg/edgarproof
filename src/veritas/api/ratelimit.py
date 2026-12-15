@@ -1,6 +1,6 @@
 """A small in-process token-bucket rate limiter for the HTTP API.
 
-One bucket per client (API key if given, else client IP). Good enough for a single
+One bucket per client IP. Good enough for a single
 uvicorn process; put a gateway in front for multi-replica deployments.
 """
 

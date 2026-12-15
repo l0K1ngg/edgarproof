@@ -53,6 +53,19 @@ _HEADING = re.compile(
 )
 
 
+#: An Item 8 shorter than this is a stub pointing to financial statement pages (F-pages).
+_ITEM8_STUB_CHARS = 3000
+_BALANCE_SHEET = re.compile(
+    r"^(?:consolidated )?(?:balance sheets?|statements? of financial position)\b", re.I | re.M
+)
+_AUDITOR_REPORT = re.compile(
+    r"^report of independent registered public accounting firm", re.I | re.M
+)
+_AUDITOR_LOOKBACK = 60_000
+_BALANCE_SHEET_BODY = 4000
+FS_TITLE = "Financial Statements and Supplementary Data (financial statement pages)"
+
+
 @dataclass(frozen=True)
 class Section:
     """A contiguous Item of a filing; ``start``/``end`` index the source text."""
@@ -113,4 +126,43 @@ def split_10k_sections(text: str, min_chars: int = 1) -> list[Section]:
         sections.append(
             Section(item=key, title=ITEM_TITLES_10K[key], start=pos, end=pos + len(body), text=body)
         )
+    return relocate_financial_statements(text, sections)
+
+
+def relocate_financial_statements(text: str, sections: list[Section]) -> list[Section]:
+    """Label F-pages as Item 8 when Item 8 itself is only a cross-reference.
+
+    Many filers (Chevron, Disney, NVIDIA, Netflix, Oracle, PepsiCo in our corpus) write
+    "Item 8. ... see page F-1" and put the statements after Item 15/16, so a naive split
+    files the balance sheet under Item 15 or 16. Find the first balance sheet heading
+    after a stub Item 8, back up to the auditor's report that opens the statements, and
+    split that region off its containing section as a second Item 8 section.
+    """
+    stub = next((s for s in sections if s.item == "8"), None)
+    if stub is None or stub.end - stub.start >= _ITEM8_STUB_CHARS:
+        return sections
+    for m in _BALANCE_SHEET.finditer(text, stub.end):
+        host = next((s for s in sections if s.start <= m.start() < s.end), None)
+        if host is None or _ORDER.get(host.item, -1) <= _ORDER["8"]:
+            continue
+        if "total assets" not in text[m.start() : m.start() + _BALANCE_SHEET_BODY].lower():
+            continue  # an index entry ("Balance Sheets ... 65"), not the statement
+        reports = [
+            r.start()
+            for r in _AUDITOR_REPORT.finditer(
+                text, max(host.start, m.start() - _AUDITOR_LOOKBACK), m.start()
+            )
+        ]
+        # The statements open with the auditor's report(s); take the first one in reach.
+        start = reports[0] if reports else m.start()
+        out: list[Section] = []
+        for s in sections:
+            if s is not host:
+                out.append(s)
+                continue
+            head = text[s.start : start].rstrip()
+            if head:
+                out.append(Section(s.item, s.title, s.start, s.start + len(head), head))
+            out.append(Section("8", FS_TITLE, start, s.end, text[start : s.end]))
+        return out
     return sections

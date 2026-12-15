@@ -107,3 +107,31 @@ def test_table_to_markdown_skips_layout_tables() -> None:
     assert md is not None
     assert md.count("\n") == 5
     assert table_to_markdown(layout) is None
+
+
+def test_financial_statement_pages_are_labelled_item_8() -> None:
+    from veritas.ingestion.sections import FS_TITLE, split_10k_sections
+
+    filler = "Narrative text about the business and its results.\n" * 20
+    text = (
+        "Item 7. Management's Discussion and Analysis\n"
+        + filler
+        + "Item 8. Financial Statements and Supplementary Data\nSee the index on page F-1.\n"
+        + "Item 15. Exhibit and Financial Statement Schedules\nIndex to statements\n"
+        + "Consolidated Balance Sheets 65\n"  # an index entry, skipped
+        + "Exhibit list.\n"
+        + filler * 5
+        + "Report of Independent Registered Public Accounting Firm\nOpinion text.\n"
+        + "Consolidated Balance Sheets\nCash 10\nTotal assets 100\n"
+        + "Item 16. Form 10-K Summary\nNone.\n"
+    )
+    sections = split_10k_sections(text)
+    assert [s.item for s in sections] == ["7", "8", "15", "8", "16"]
+    fs = sections[3]
+    assert fs.title == FS_TITLE
+    assert fs.text.startswith("Report of Independent Registered Public Accounting Firm")
+    assert "Total assets 100" in fs.text
+    assert "Exhibit list." in sections[2].text
+    # A full Item 8 is left alone.
+    long8 = text.replace("See the index on page F-1.", "Statements. " * 400)
+    assert [s.item for s in split_10k_sections(long8)] == ["7", "8", "15", "16"]

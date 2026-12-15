@@ -103,7 +103,7 @@ class LanceVectorStore(BasePydanticVectorStore):
         q = (
             self._table.search(list(query.query_embedding), vector_column_name="vector")
             .distance_type("cosine")
-            .select(["id"])
+            .select(["id", "_distance"])
             .limit(query.similarity_top_k)
         )
         if query.filters is not None:

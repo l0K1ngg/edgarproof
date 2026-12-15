@@ -235,8 +235,8 @@ def test_rate_limit_returns_429_with_retry_after(
         assert blocked.status_code == 429
         assert int(blocked.headers["Retry-After"]) >= 1
         assert c.get("/health").status_code == 200  # liveness is never limited
-        other_key = c.get("/v1/sources", headers={"Authorization": "Bearer other"})
-        assert other_key.status_code == 200  # buckets are per client
+        rotated = c.get("/v1/sources", headers={"Authorization": "Bearer other"})
+        assert rotated.status_code == 429  # rotating tokens does not bypass the limit
 
 
 def test_token_bucket_refills() -> None:
