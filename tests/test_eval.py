@@ -313,3 +313,45 @@ def test_abstaining_on_an_answerable_question_is_wrong_even_if_the_judge_says_ok
     assert row["status"] == "abstained"
     assert row["correct"] == 0
     assert row["judge_reason"] == "abstained on an answerable question"
+
+
+def _row(**kw: object) -> dict[str, object]:
+    base: dict[str, object] = {
+        "id": "x",
+        "type": "single_hop",
+        "answerable": True,
+        "status": "answered",
+        "correct": 1,
+        "value_match": None,
+        "tools": ["text"],
+        "citation_hit": True,
+        "claims_supported": 1,
+        "claims_checked": 1,
+        "llm_calls": 1,
+        "prompt_tokens": 1,
+        "completion_tokens": 1,
+        "cost_usd": None,
+        "latency_s": 1.0,
+        "error": "",
+        "judge_reason": "ok",
+        "answer": "a",
+    }
+    base.update(kw)
+    return base
+
+
+def test_rescore_fixes_legacy_judged_abstentions_and_citation_skips_fact_answers() -> None:
+    from edgarproof.eval.generation import rescore_rows, summarize_generation
+
+    rows = [
+        _row(id="a", status="abstained"),
+        _row(id="b", answerable=False, status="abstained"),
+        _row(id="c", type="numeric", tools=["fact"], citation_hit=False, value_match=True),
+        _row(id="d"),
+    ]
+    fixed = rescore_rows(rows)
+    assert [r["correct"] for r in fixed] == [0, 1, 1, 1]
+    assert fixed[0]["judge_reason"] == "abstained on an answerable question"
+    s = summarize_generation(fixed)
+    assert s["accuracy"] == 0.75
+    assert s["citation_hit_rate"] == 1.0  # the fact-grounded answer is excluded

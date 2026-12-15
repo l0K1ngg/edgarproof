@@ -164,12 +164,31 @@ def evaluate_generation(
     return {"summary": summarize_generation(rows), "per_question": rows}
 
 
+def rescore_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Re-apply the deterministic scoring rule to saved per-question rows (no LLM calls).
+
+    Declining an answerable question is wrong whatever the judge said. Results saved before
+    that rule existed are corrected this way.
+    """
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        new = dict(row)
+        if new["answerable"] and new["status"] == "abstained" and new["correct"]:
+            new["correct"] = 0
+            new["judge_reason"] = "abstained on an answerable question"
+        out.append(new)
+    return out
+
+
 def summarize_generation(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     if not rows:
         return {}
     ans = [r for r in rows if r["answerable"]]
     una = [r for r in rows if not r["answerable"]]
     answered = [r for r in ans if r["status"] in ("answered", "reviewed")]
+    # Answers grounded in XBRL facts cite structured facts, not text spans, so a span-overlap
+    # citation hit does not apply to them (they are scored by value match instead).
+    text_answered = [r for r in answered if "fact" not in r["tools"]]
     checked = sum(r["claims_checked"] for r in rows)
     lat = sorted(r["latency_s"] for r in rows)
     numeric = [r for r in rows if r.get("value_match") is not None]
@@ -184,7 +203,7 @@ def summarize_generation(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
             statistics.mean(r["status"] == "abstained" for r in ans) if ans else None
         ),
         "citation_hit_rate": (
-            statistics.mean(r["citation_hit"] for r in answered) if answered else None
+            statistics.mean(r["citation_hit"] for r in text_answered) if text_answered else None
         ),
         "claim_support_rate": (
             sum(r["claims_supported"] for r in rows) / checked if checked else None

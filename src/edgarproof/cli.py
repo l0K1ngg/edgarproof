@@ -660,5 +660,26 @@ def eval_generation(
     typer.echo(md)
 
 
+@eval_app.command("rescore")
+def eval_rescore(
+    path: Annotated[Path, typer.Argument(help="A generation results .json file.")],
+) -> None:
+    """Re-score saved generation results offline (deterministic rules, no LLM calls)."""
+    from edgarproof.eval.generation import (
+        generation_markdown,
+        rescore_rows,
+        summarize_generation,
+    )
+
+    results = json.loads(path.read_text(encoding="utf-8"))
+    rows = rescore_rows(results["per_question"])
+    results["per_question"] = rows
+    results["summary"] = summarize_generation(rows)
+    md = generation_markdown(results, f"Generation ({results['model']})")
+    path.write_text(json.dumps(results, indent=2, default=str) + "\n")
+    path.with_suffix(".md").write_text(md)
+    typer.echo(md)
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()
