@@ -27,18 +27,18 @@ cov: ## Tests with coverage
 
 check: lint typecheck test ## Everything CI runs
 
-demo: ## Ingest AAPL + MSFT latest 10-K and run a query (needs VERITAS_SEC_USER_AGENT)
-	uv run veritas ingest AAPL MSFT
-	uv run veritas search "How much did cloud revenue grow and why?" --ticker MSFT --item 7 --top-k 3
+demo: ## Ingest AAPL + MSFT latest 10-K and run a query (needs EDGARPROOF_SEC_USER_AGENT)
+	uv run edgarproof ingest AAPL MSFT
+	uv run edgarproof search "How much did cloud revenue grow and why?" --ticker MSFT --item 7 --top-k 3
 
 serve: ## Run the HTTP API on 127.0.0.1:8000
-	uv run veritas serve
+	uv run edgarproof serve
 
 mcp: ## Run the MCP server over stdio
-	uv run veritas mcp
+	uv run edgarproof mcp
 
 docker: ## Build the container image
-	docker build -t veritas:local .
+	docker build -t edgarproof:local .
 
 docker-lint: ## Lint the Dockerfile (needs hadolint)
 	hadolint Dockerfile

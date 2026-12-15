@@ -68,11 +68,11 @@ jobs:
         run: |
           uv venv /tmp/clean
           uv pip install --python /tmp/clean dist/*.whl
-          /tmp/clean/bin/veritas --help
-          /tmp/clean/bin/veritas version
-          /tmp/clean/bin/veritas facts metrics
+          /tmp/clean/bin/edgarproof --help
+          /tmp/clean/bin/edgarproof version
+          /tmp/clean/bin/edgarproof facts metrics
           # without the [serve] extra, serve fails with an install hint (exit 1)
-          /tmp/clean/bin/veritas serve 2>&1 | grep -q "veritas-rag\[serve\]"
+          /tmp/clean/bin/edgarproof serve 2>&1 | grep -q "edgarproof\[serve\]"
 
   docker:
     runs-on: ubuntu-latest
@@ -82,11 +82,11 @@ jobs:
         with:
           dockerfile: Dockerfile
       - name: build image (no push)
-        run: docker build -t veritas:ci .
+        run: docker build -t edgarproof:ci .
       - name: smoke-test entrypoints
         run: |
-          docker run --rm veritas:ci --help
-          docker run -d --name veritas -p 8000:8000 veritas:ci
+          docker run --rm edgarproof:ci --help
+          docker run -d --name edgarproof -p 8000:8000 edgarproof:ci
           for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 2; done
           curl -sf localhost:8000/health
-          docker rm -f veritas
+          docker rm -f edgarproof

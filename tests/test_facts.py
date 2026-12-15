@@ -10,8 +10,8 @@ from typing import Any
 import httpx
 import pytest
 
-from veritas.facts import METRICS, FactsStore, format_value, parse_companyfacts
-from veritas.ingestion.edgar import EdgarClient
+from edgarproof.facts import METRICS, FactsStore, format_value, parse_companyfacts
+from edgarproof.ingestion.edgar import EdgarClient
 
 FIXTURE = Path(__file__).parent / "fixtures" / "companyfacts_exrb.json"
 
@@ -118,7 +118,7 @@ def test_sync_uses_cached_rate_limited_client(tmp_path: Path) -> None:
         return httpx.Response(200, content=FIXTURE.read_bytes())
 
     client = EdgarClient(
-        "Veritas tests tests@example.com",
+        "EdgarProof tests tests@example.com",
         tmp_path / "cache",
         client=httpx.Client(transport=httpx.MockTransport(handler)),
         sleep=lambda _: None,

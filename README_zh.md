@@ -1,6 +1,6 @@
 <div align="center">
 
-# Veritas
+# EdgarProof
 
 **面向 SEC 10-K 财报的可审计 Agentic RAG：每一条结论都经过校验，并引用到原文的精确字符区间。**
 
@@ -11,9 +11,9 @@
 
 [English](README.md) | 简体中文
 
-<img src="docs/assets/search-demo.svg" alt="veritas search 的真实输出：两段 MSFT FY2025 Item 7 原文，附字符区间引用" width="760">
+<img src="docs/assets/search-demo.svg" alt="edgarproof search 的真实输出：两段 MSFT FY2025 Item 7 原文，附字符区间引用" width="760">
 
-<sub>在已建索引上运行 <code>veritas search</code> 的真实输出：每条结果都标注公司、财年、Item 以及在原文中的字符区间。</sub>
+<sub>在已建索引上运行 <code>edgarproof search</code> 的真实输出：每条结果都标注公司、财年、Item 以及在原文中的字符区间。</sub>
 
 </div>
 
@@ -31,10 +31,10 @@
 >   FakeLLM 离线测试。
 > - GraphRAG 仍在[路线图](#路线图)中，代码里还没有实现。
 
-## 为什么做 Veritas？
+## 为什么做 EdgarProof？
 
 大多数 RAG Demo 能"回答问题"，却说不清**每句话出自哪里**，也拿不出**数据证明每个组件真的有用**。
-Veritas 围绕三个原则构建：
+EdgarProof 围绕三个原则构建：
 
 1. **可审计。** 生成节点必须输出带证据编号的原子结论（claim）。校验节点逐条核对结论与所引原文，
    不被支持的结论会被删除或交给人工审核（LangGraph `interrupt()`）。每个引用都是指向本地保存的
@@ -71,44 +71,44 @@ Veritas 围绕三个原则构建：
 ## 快速开始（约 5 分钟）
 
 ```bash
-git clone https://github.com/OWNER/veritas && cd veritas
+git clone https://github.com/OWNER/edgarproof && cd edgarproof
 uv sync                                                        # 精简核心，Python 3.10+（加 --all-extras 安装 API、MCP、LanceDB）
-export VERITAS_SEC_USER_AGENT="Your Name you@example.com"      # SEC 访问规范要求提供联系方式
+export EDGARPROOF_SEC_USER_AGENT="Your Name you@example.com"      # SEC 访问规范要求提供联系方式
 
-uv run veritas ingest AAPL --years 1      # 实测约 20 秒：3 次 SEC 请求 + 下载 65 MB 向量模型
-uv run veritas search "What are Apple's main products?" -k 3
+uv run edgarproof ingest AAPL --years 1      # 实测约 20 秒：3 次 SEC 请求 + 下载 65 MB 向量模型
+uv run edgarproof search "What are Apple's main products?" -k 3
 ```
 
 以上步骤都不需要大模型 Key。要使用 Agent，配置任意 OpenAI 兼容接口即可：
 
 ```bash
-export VERITAS_LLM_BASE_URL=https://api.deepseek.com/v1 VERITAS_LLM_MODEL=deepseek-chat VERITAS_LLM_API_KEY=sk-...
-uv run veritas ask "How did Apple's net sales change, and why?"
+export EDGARPROOF_LLM_BASE_URL=https://api.deepseek.com/v1 EDGARPROOF_LLM_MODEL=deepseek-chat EDGARPROOF_LLM_API_KEY=sk-...
+uv run edgarproof ask "How did Apple's net sales change, and why?"
 # 有结论未通过校验时，运行会暂停等待人工审核（默认策略：on_failure）
-uv run veritas resume <thread-id> --action approve        # 或 reject / edit --answer "..."
+uv run edgarproof resume <thread-id> --action approve        # 或 reject / edit --answer "..."
 ```
 
 ### 安装选项
 
 | 安装方式 | 包含内容 | 干净虚拟环境大小 |
 | --- | --- | ---: |
-| `pip install veritas-rag` | CLI、摄取、混合检索、财务数据、Agent、评测（JSON 向量库） | 368 MB |
-| `pip install 'veritas-rag[serve]'` | + FastAPI/SSE 服务和 MCP Server | |
-| `pip install 'veritas-rag[lancedb]'` | + 嵌入式 LanceDB 向量库 | |
-| `pip install 'veritas-rag[all]'` | 以上全部 | 778 MB |
+| `pip install edgarproof` | CLI、摄取、混合检索、财务数据、Agent、评测（JSON 向量库） | 368 MB |
+| `pip install 'edgarproof[serve]'` | + FastAPI/SSE 服务和 MCP Server | |
+| `pip install 'edgarproof[lancedb]'` | + 嵌入式 LanceDB 向量库 | |
+| `pip install 'edgarproof[all]'` | 以上全部 | 778 MB |
 
 核心依赖主要是 ONNX 向量化（fastembed、onnxruntime）和 llama-index-core，不含 torch；重排序复用同一运行时，无需额外安装。
 （尚未发布到 PyPI；从源码安装可用 `uv sync --extra serve` 等。）
 
 ```bash
-uv run veritas facts get AAPL revenue -y 2025   # 精确的 XBRL 数值 + accession + 原始文件链接
+uv run edgarproof facts get AAPL revenue -y 2025   # 精确的 XBRL 数值 + accession + 原始文件链接
 ```
 
 ### 服务化
 
 ```bash
-uv run veritas serve       # REST + SSE：http://127.0.0.1:8000（OpenAPI 文档在 /docs）
-uv run veritas mcp         # stdio MCP Server，可接入 Claude Desktop、Cursor 等客户端
+uv run edgarproof serve       # REST + SSE：http://127.0.0.1:8000（OpenAPI 文档在 /docs）
+uv run edgarproof mcp         # stdio MCP Server，可接入 Claude Desktop、Cursor 等客户端
 docker compose up -d       # 容器化运行同一套 API（见 docs/api.md）
 ```
 
@@ -121,11 +121,11 @@ docker compose up -d       # 容器化运行同一套 API（见 docs/api.md）
 ### 复现评测
 
 ```bash
-uv run veritas ingest --preset large20 --years 3          # 首次在 CPU 上约 30 分钟
+uv run edgarproof ingest --preset large20 --years 3          # 首次在 CPU 上约 30 分钟
 uv run python eval/build_golden.py                        # 重新在原文中定位每条黄金证据
-uv run veritas eval check-dataset
-uv run veritas eval retrieval            # 以及 --filters
-uv run veritas eval generation           # 需要 VERITAS_LLM_*
+uv run edgarproof eval check-dataset
+uv run edgarproof eval retrieval            # 以及 --filters
+uv run edgarproof eval generation           # 需要 EDGARPROOF_LLM_*
 ```
 
 ## 架构
@@ -160,7 +160,7 @@ flowchart TD
 
 ## 已知局限
 
-- **还没有回答质量数据。** 评测脚本（`veritas eval generation`）已就绪，需要大模型 Key。
+- **还没有回答质量数据。** 评测脚本（`edgarproof eval generation`）已就绪，需要大模型 Key。
 - **单人标注。** 文字题由单人标注，28 道数值题由脚本按模板生成（数值来自 XBRL，证据区间已核验），尚无标注一致性数据。
 - **章节布局。** PEP 把财务报表放在 Item 7 内，INTC 不使用标准 Item 布局，这些报表未被标为 Item 8。
 - **财务数据为首次申报值。** 后续重述（restatement）的数值暂不呈现。
@@ -173,7 +173,7 @@ flowchart TD
 - [x] **M2：评测与 Agent 核心。** 57 份财报语料、78 题黄金评测集、检索消融，以及带 CRAG 重试、结论校验、人工审核和 SQLite 检查点的 LangGraph Agent
 - [x] **M3：服务化与可运维。** LanceDB 向量库（索引打开快 42 倍）、FastAPI + SSE、MCP Server、成本和延迟统计、可选 Langfuse、Docker
 - [x] **M4：数字与更难的评测。** XBRL 财务数据工具与规划器路由、126 题黄金评测集（Item 1A/7/8 与数值题）、表格渲染消融、F 页报表归入 Item 8、热加载、限流、精简核心 + 可选依赖
-- [ ] **M4.5：生成端基线。** 用大小不同的模型跑 `veritas eval generation`（准确率、拒答、引用命中、成本、延迟），对比开启/关闭财务数据工具；优化规划器的过滤条件提取
+- [ ] **M4.5：生成端基线。** 用大小不同的模型跑 `edgarproof eval generation`（准确率、拒答、引用命中、成本、延迟），对比开启/关闭财务数据工具；优化规划器的过滤条件提取
 - [ ] **M5：GraphRAG。** 用 `PropertyGraphIndex` 构建实体关系图，作为 Agent 工具，在多跳问题上与 LightRAG、GraphRAG 对比
 - [ ] **M6：更大更难的评测集。** 第二位标注者、Item 7A 与跨年数值题、数值重述、提示词注入测试集
 - [ ] **M7：完整消融报告与 v0.1 发布**
@@ -185,7 +185,7 @@ flowchart TD
 ## 数据与免责声明
 
 财报数据按 [SEC 访问规范](https://www.sec.gov/os/accessing-edgar-data) 从 SEC EDGAR 获取，请在
-`VERITAS_SEC_USER_AGENT` 中填写真实联系方式。本项目仅用于研究，**不构成任何投资建议**。
+`EDGARPROOF_SEC_USER_AGENT` 中填写真实联系方式。本项目仅用于研究，**不构成任何投资建议**。
 
 ## 许可证
 

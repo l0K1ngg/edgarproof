@@ -6,15 +6,15 @@ questions, milestones 2-3) are in the git history of this folder.
 **Setup**
 
 - **Corpus.** 20 companies, the latest 3 10-K filings each (60 filings), 13,482 chunks. Built with
-  `veritas ingest --preset large20 --years 3`. Fiscal years use the company's own
+  `edgarproof ingest --preset large20 --years 3`. Fiscal years use the company's own
   `dei:DocumentFiscalYearFocus` label. Financial statements printed on F-pages after Item 15
   (CVX, DIS, NFLX, NVDA, ORCL) are labelled Item 8.
 - **Dataset.** `eval/datasets/golden.jsonl` has 126 questions: 53 single-hop, 14 multi-hop,
   19 comparison, 28 numeric and 12 unanswerable. Retrieval metrics use the 114 answerable questions,
   which carry 149 gold spans (Item 1: 60, Item 7: 35, Item 8: 33, Item 1A: 13, other: 8). Each span is
-  a verbatim quote, located automatically and verified with `veritas eval check-dataset`.
+  a verbatim quote, located automatically and verified with `edgarproof eval check-dataset`.
 - **Numeric questions.** The gold value is the company's reported XBRL value for the fiscal year
-  (`veritas facts`). The builder then finds the printed value (for example "416,161") near a metric
+  (`edgarproof facts`). The builder then finds the printed value (for example "416,161") near a metric
   keyword in Item 8, else Item 7, of the same filing and stores that line as the gold span. The
   questions are templated ("What was Apple's total net sales in fiscal 2025?").
 - **Models.** Embeddings are `BAAI/bge-small-en-v1.5` (fastembed, CPU). The reranker is
@@ -58,13 +58,13 @@ Recall@10 by type (open; filtered in parentheses):
    without any retrieval.
 3. **Numbers are the weak spot of text retrieval.** Numeric Recall@10 is 0.321 open: a statement
    line such as "Total net sales 416,161 391,035" carries little lexical or semantic signal. This
-   is the measured motivation for the facts tool (`veritas facts get AAPL revenue -y 2025`).
+   is the measured motivation for the facts tool (`edgarproof facts get AAPL revenue -y 2025`).
 4. **Filters remain the biggest lever** (+10.5 points of hybrid Recall@10), which the planner
    targets by extracting tickers and years.
 
 ### Markdown tables: a negative result
 
-`VERITAS_TABLE_MODE=markdown` renders 10-K data tables as markdown (14,044 chunks) instead of
+`EDGARPROOF_TABLE_MODE=markdown` renders 10-K data tables as markdown (14,044 chunks) instead of
 flattened rows (default). Paired on the 112 answerable questions present in both builds (two gold
 quotes do not survive markdown rendering), before the Item 8 relabelling, which affected both
 builds equally:
@@ -95,4 +95,4 @@ at 10). We kept the stricter gold.
 - Section labels: PEP prints its statements inside Item 7 and INTC uses a non-Item layout, so
   some of their statements are not labelled Item 8.
 - The facts store reports the value as originally filed; later restatements are not surfaced.
-- No generation metrics yet. They need an LLM key; see `veritas eval generation`.
+- No generation metrics yet. They need an LLM key; see `edgarproof eval generation`.

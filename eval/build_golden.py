@@ -19,7 +19,7 @@ from llama_index.core.storage.docstore import SimpleDocumentStore
 sys.path.insert(0, str(Path(__file__).parent))
 from golden_source import NUMERIC, QUESTIONS
 
-from veritas.eval.dataset import (
+from edgarproof.eval.dataset import (
     GoldEvidence,
     GoldFilters,
     GoldNumeric,
@@ -27,8 +27,8 @@ from veritas.eval.dataset import (
     save_dataset,
     verify_dataset,
 )
-from veritas.facts import Fact, FactsStore
-from veritas.ingestion.pipeline import sections_with_fallback
+from edgarproof.facts import Fact, FactsStore
+from edgarproof.ingestion.pipeline import sections_with_fallback
 
 NAMES = {
     "AAPL": "Apple", "AMD": "AMD", "AMZN": "Amazon", "COST": "Costco", "DIS": "Disney",

@@ -8,9 +8,9 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from veritas.agent import AgentConfig, ResearchAgent
-from veritas.cli import app
-from veritas.eval.dataset import (
+from edgarproof.agent import AgentConfig, ResearchAgent
+from edgarproof.cli import app
+from edgarproof.eval.dataset import (
     GoldEvidence,
     GoldFilters,
     GoldQuestion,
@@ -18,12 +18,12 @@ from veritas.eval.dataset import (
     save_dataset,
     verify_dataset,
 )
-from veritas.eval.generation import evaluate_generation, generation_markdown
-from veritas.eval.metrics import Span, mean_metrics, overlaps, question_metrics
-from veritas.eval.retrieval import evaluate_retrieval, retrieval_markdown
-from veritas.ingestion.pipeline import FilingSource, Ingestor
-from veritas.models import FakeLLM, HashEmbedding
-from veritas.retrieval import HybridRetriever
+from edgarproof.eval.generation import evaluate_generation, generation_markdown
+from edgarproof.eval.metrics import Span, mean_metrics, overlaps, question_metrics
+from edgarproof.eval.retrieval import evaluate_retrieval, retrieval_markdown
+from edgarproof.ingestion.pipeline import FilingSource, Ingestor
+from edgarproof.models import FakeLLM, HashEmbedding
+from edgarproof.retrieval import HybridRetriever
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_10k.htm"
 
@@ -151,7 +151,7 @@ def test_cli_eval_and_ask(
     sample_source: FilingSource,
 ) -> None:
     runner = CliRunner()
-    monkeypatch.setenv("VERITAS_EMBED_PROVIDER", "hash")
+    monkeypatch.setenv("EDGARPROOF_EMBED_PROVIDER", "hash")
     data = str(tmp_path / "d")
     res = runner.invoke(
         app,
@@ -190,7 +190,7 @@ def test_cli_eval_and_ask(
         ],
         "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": False}]})],
     }
-    monkeypatch.setattr("veritas.services.build_llm", lambda _s: FakeLLM(script=script))
+    monkeypatch.setattr("edgarproof.services.build_llm", lambda _s: FakeLLM(script=script))
     res = runner.invoke(
         app, ["--data-dir", data, "ask", "Who makes the chassis?", "--thread", "t9"]
     )
@@ -210,9 +210,9 @@ def test_cli_eval_generation_runs_once_an_llm_is_configured(
     populated: Ingestor,
     sample_source: FilingSource,
 ) -> None:
-    """`veritas eval generation` end to end with a scripted LLM standing in for a real one."""
+    """`edgarproof eval generation` end to end with a scripted LLM standing in for a real one."""
     runner = CliRunner()
-    monkeypatch.setenv("VERITAS_EMBED_PROVIDER", "hash")
+    monkeypatch.setenv("EDGARPROOF_EMBED_PROVIDER", "hash")
     data = str(tmp_path / "d")
     res = runner.invoke(
         app,
@@ -237,8 +237,8 @@ def test_cli_eval_generation_runs_once_an_llm_is_configured(
         "TASK: JUDGE": [json.dumps({"score": 1, "reason": "matches"})],
     }
     fake = FakeLLM(script=script)
-    monkeypatch.setattr("veritas.services.build_llm", lambda _s: fake)
-    monkeypatch.setattr("veritas.models.build_llm", lambda _s: fake)
+    monkeypatch.setattr("edgarproof.services.build_llm", lambda _s: fake)
+    monkeypatch.setattr("edgarproof.models.build_llm", lambda _s: fake)
     out = tmp_path / "results"
     res = runner.invoke(
         app,

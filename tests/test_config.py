@@ -3,13 +3,13 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from veritas.config import Settings
-from veritas.errors import ConfigError
+from edgarproof.config import Settings
+from edgarproof.errors import ConfigError
 
 
 def test_env_overrides(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VERITAS_LLM_MODEL", "qwen-plus")
-    monkeypatch.setenv("VERITAS_LLM_API_KEY", "sk-secret")
+    monkeypatch.setenv("EDGARPROOF_LLM_MODEL", "qwen-plus")
+    monkeypatch.setenv("EDGARPROOF_LLM_API_KEY", "sk-secret")
     s = Settings()
     assert s.llm_model == "qwen-plus"
     assert s.llm_api_key is not None
@@ -30,3 +30,13 @@ def test_user_agent_required(ua: str) -> None:
 def test_embed_id_distinguishes_models() -> None:
     assert Settings(embed_provider="hash").embed_id == "hash:256"
     assert Settings().embed_id == "fastembed:BAAI/bge-small-en-v1.5"
+
+
+def test_legacy_veritas_env_prefix_is_read_with_warning(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("VERITAS_RRF_K", "7")
+    monkeypatch.setenv("VERITAS_CHUNK_SIZE", "256")
+    monkeypatch.setenv("EDGARPROOF_CHUNK_SIZE", "300")
+    with pytest.warns(FutureWarning, match="VERITAS_RRF_K"):
+        settings = Settings(_env_file=None)
+    assert settings.rrf_k == 7
+    assert settings.chunk_size == 300  # the new prefix wins

@@ -1,12 +1,12 @@
 # HTTP API and MCP server
 
-## HTTP API (`veritas serve`)
+## HTTP API (`edgarproof serve`)
 
-Needs the `serve` extra: `pip install 'veritas-rag[serve]'` (the Docker image includes it).
+Needs the `serve` extra: `pip install 'edgarproof[serve]'` (the Docker image includes it).
 
 ```bash
-veritas serve                       # http://127.0.0.1:8000, interactive docs at /docs
-VERITAS_API_KEY=change-me veritas serve --host 0.0.0.0   # require a bearer token
+edgarproof serve                       # http://127.0.0.1:8000, interactive docs at /docs
+EDGARPROOF_API_KEY=change-me edgarproof serve --host 0.0.0.0   # require a bearer token
 ```
 
 | Method | Path | Needs LLM | Description |
@@ -30,8 +30,8 @@ curl -s localhost:8000/v1/search -H 'content-type: application/json' \
 Each hit carries `ticker`, `fiscal_year`, `item`, `source_url` and `char_start`/`char_end`
 into `data/filings/<accession>.txt`, so a citation can be checked mechanically.
 
-Exact reported numbers come from the filer's XBRL data (`veritas facts sync`, or
-automatically during `veritas ingest`):
+Exact reported numbers come from the filer's XBRL data (`edgarproof facts sync`, or
+automatically during `edgarproof ingest`):
 
 ```bash
 curl -s 'localhost:8000/v1/facts?ticker=AAPL&metric=revenue&fiscal_year=2025'
@@ -40,21 +40,21 @@ curl -s 'localhost:8000/v1/facts?ticker=AAPL&metric=revenue&fiscal_year=2025'
 #   "accession": "0000320193-25-000079", "source_url": "https://www.sec.gov/Archives/edgar/data/320193/...-index.htm", ...}]}
 ```
 
-`metric` is a friendly name (`veritas facts metrics` lists them: revenue, net_income,
+`metric` is a friendly name (`edgarproof facts metrics` lists them: revenue, net_income,
 operating_income, eps_diluted, total_assets, operating_cash_flow, capital_expenditures, ...)
-or any XBRL concept such as `us-gaap:MarketableSecuritiesCurrent` (`veritas facts concepts AAPL marketable`).
+or any XBRL concept such as `us-gaap:MarketableSecuritiesCurrent` (`edgarproof facts concepts AAPL marketable`).
 When a value is repeated in later 10-Ks, the filing that first reported it is the provenance;
 restated values are not surfaced yet.
 
 ### Hot reload and rate limiting
 
-- **Hot reload.** `veritas ingest` writes a new `generation` id into `index/manifest.json` after
-  each persist (JSON files are replaced atomically). At most every `VERITAS_API_RELOAD_INTERVAL_S`
+- **Hot reload.** `edgarproof ingest` writes a new `generation` id into `index/manifest.json` after
+  each persist (JSON files are replaced atomically). At most every `EDGARPROOF_API_RELOAD_INTERVAL_S`
   seconds (default 2, 0 = off) the API and the MCP server compare it with the loaded one and swap
   in a freshly loaded index; in-flight requests finish on the old one. A failed reload keeps
   serving the old index and retries. No restart is needed after ingesting filings.
 - **Rate limiting.** An in-process token bucket per client IP on all `/v1` routes:
-  `VERITAS_API_RATE_LIMIT_PER_MINUTE` (default 120, 0 = off); exceeding it returns `429` with
+  `EDGARPROOF_API_RATE_LIMIT_PER_MINUTE` (default 120, 0 = off); exceeding it returns `429` with
   `Retry-After`. `/health` is never limited. Behind a reverse proxy every client shares the
   proxy's IP, so limit there instead (or set the limit to 0).
 
@@ -78,7 +78,7 @@ event: result     data: {RunResult}
 
 ### Human review
 
-With `VERITAS_AGENT_REVIEW_POLICY=on_failure` (the default), a run whose claims fail
+With `EDGARPROOF_AGENT_REVIEW_POLICY=on_failure` (the default), a run whose claims fail
 verification stops with `status: "pending_review"`. It is checkpointed in SQLite, so you can
 resume it later, even after a server restart:
 
@@ -94,26 +94,26 @@ Every `RunResult` has `stats` with these fields:
 - `llm_calls`
 - `prompt_tokens` and `completion_tokens` (as reported by the provider, or a chars/4
   estimate flagged by `tokens_estimated`)
-- `cost_usd` (set `VERITAS_LLM_INPUT_COST_PER_MTOK` and `VERITAS_LLM_OUTPUT_COST_PER_MTOK`)
+- `cost_usd` (set `EDGARPROOF_LLM_INPUT_COST_PER_MTOK` and `EDGARPROOF_LLM_OUTPUT_COST_PER_MTOK`)
 - `node_ms` per graph node
 
-Optional Langfuse tracing: install `veritas-rag[langfuse]`, then set
-`VERITAS_LANGFUSE_ENABLED=true` plus `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
+Optional Langfuse tracing: install `edgarproof[langfuse]`, then set
+`EDGARPROOF_LANGFUSE_ENABLED=true` plus `LANGFUSE_PUBLIC_KEY`, `LANGFUSE_SECRET_KEY` and
 `LANGFUSE_HOST`.
 
 ### Security notes
 
-- The server binds to loopback by default. `veritas serve --host 0.0.0.0` warns when
-  `VERITAS_API_KEY` is unset.
+- The server binds to loopback by default. `edgarproof serve --host 0.0.0.0` warns when
+  `EDGARPROOF_API_KEY` is unset.
 - Bearer tokens are compared in constant time. `/health` is the only unauthenticated route.
-- Questions are capped (`VERITAS_API_MAX_QUESTION_CHARS`, default 2000), and thread ids
+- Questions are capped (`EDGARPROOF_API_MAX_QUESTION_CHARS`, default 2000), and thread ids
   must match `[A-Za-z0-9_.-]{1,64}`.
 - Filter values reach the vector store only through an escaping, whitelisting SQL builder.
 - Retrieved text is wrapped in `<evidence>` tags. Every prompt tells the model to treat it
   as data (prompt-injection hardening, not a guarantee).
 - There is no built-in rate limiting. Put a reverse proxy in front for public deployments.
 
-## MCP server (`veritas mcp`)
+## MCP server (`edgarproof mcp`)
 
 Uses the official `mcp` Python SDK (v2, `MCPServer`) over stdio.
 
@@ -130,10 +130,10 @@ Claude Desktop, Cursor and other MCP clients:
 ```json
 {
   "mcpServers": {
-    "veritas": {
-      "command": "veritas",
+    "edgarproof": {
+      "command": "edgarproof",
       "args": ["mcp"],
-      "env": { "VERITAS_DATA_DIR": "/absolute/path/to/data" }
+      "env": { "EDGARPROOF_DATA_DIR": "/absolute/path/to/data" }
     }
   }
 }
@@ -142,11 +142,11 @@ Claude Desktop, Cursor and other MCP clients:
 ## Docker
 
 ```bash
-cp .env.example .env   # set VERITAS_SEC_USER_AGENT (and VERITAS_LLM_* for ask)
-docker compose run --rm veritas ingest AAPL MSFT --years 2
+cp .env.example .env   # set EDGARPROOF_SEC_USER_AGENT (and EDGARPROOF_LLM_* for ask)
+docker compose run --rm edgarproof ingest AAPL MSFT --years 2
 docker compose up -d   # API on http://127.0.0.1:8000
 ```
 
 The image is multi-stage, built from `uv.lock`, runs as a non-root user, keeps data in the
 `/data` volume and has a health check. Add Langfuse with
-`docker compose build --build-arg VERITAS_EXTRAS=langfuse`.
+`docker compose build --build-arg EDGARPROOF_EXTRAS=langfuse`.

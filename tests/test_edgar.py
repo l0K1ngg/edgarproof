@@ -6,10 +6,10 @@ from pathlib import Path
 import httpx
 import pytest
 
-from veritas.errors import EdgarError
-from veritas.ingestion.edgar import EdgarClient, FilingRef, RateLimiter
+from edgarproof.errors import EdgarError
+from edgarproof.ingestion.edgar import EdgarClient, FilingRef, RateLimiter
 
-UA = "Veritas tests tests@example.com"
+UA = "EdgarProof tests tests@example.com"
 TICKERS = {"0": {"cik_str": 9999999, "ticker": "EXRB", "title": "Example Robotics Corp."}}
 SUBMISSIONS = {
     "filings": {

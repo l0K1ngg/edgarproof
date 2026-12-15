@@ -1,7 +1,7 @@
 from __future__ import annotations
 
-from veritas.ingestion.html import html_to_text
-from veritas.ingestion.sections import ITEM_TITLES_10K, split_10k_sections
+from edgarproof.ingestion.html import html_to_text
+from edgarproof.ingestion.sections import ITEM_TITLES_10K, split_10k_sections
 
 
 def test_html_to_text_cleans_noise(sample_html: str) -> None:
@@ -78,7 +78,7 @@ INCOME_TABLE = """
 
 
 def test_markdown_tables_keep_rows_and_headers_together() -> None:
-    from veritas.ingestion.html import html_to_text
+    from edgarproof.ingestion.html import html_to_text
 
     text = html_to_text(INCOME_TABLE, "markdown")
     assert "| Net sales | $1,250 | $1,000 |" in text
@@ -99,7 +99,7 @@ def test_markdown_tables_keep_rows_and_headers_together() -> None:
 def test_table_to_markdown_skips_layout_tables() -> None:
     from bs4 import BeautifulSoup
 
-    from veritas.ingestion.html import table_to_markdown
+    from edgarproof.ingestion.html import table_to_markdown
 
     soup = BeautifulSoup(INCOME_TABLE, "html.parser")
     data, layout = soup.find_all("table")
@@ -110,7 +110,7 @@ def test_table_to_markdown_skips_layout_tables() -> None:
 
 
 def test_financial_statement_pages_are_labelled_item_8() -> None:
-    from veritas.ingestion.sections import FS_TITLE, split_10k_sections
+    from edgarproof.ingestion.sections import FS_TITLE, split_10k_sections
 
     filler = "Narrative text about the business and its results.\n" * 20
     text = (

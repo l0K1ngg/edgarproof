@@ -6,7 +6,7 @@ from pathlib import Path
 
 from langgraph.checkpoint.sqlite import SqliteSaver
 
-from veritas.agent.checkpoint import sqlite_checkpointer
+from edgarproof.agent.checkpoint import sqlite_checkpointer
 
 _OPEN: list[SqliteSaver] = []
 

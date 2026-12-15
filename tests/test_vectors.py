@@ -14,14 +14,14 @@ from llama_index.core.vector_stores import (
     MetadataFilters,
 )
 
-from veritas.indexing.lance import LanceBackend
-from veritas.indexing.store import IndexStore
-from veritas.indexing.vectors import (
+from edgarproof.indexing.lance import LanceBackend
+from edgarproof.indexing.store import IndexStore
+from edgarproof.indexing.vectors import (
     VectorBackendName,
     filters_to_sql,
     open_vector_backend,
 )
-from veritas.ingestion.pipeline import Ingestor
+from edgarproof.ingestion.pipeline import Ingestor
 
 BACKENDS: list[VectorBackendName] = ["lancedb", "simple"]
 

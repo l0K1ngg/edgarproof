@@ -3,16 +3,16 @@ from __future__ import annotations
 import pytest
 from llama_index.core.schema import MetadataMode
 
-from veritas.errors import IndexMismatchError
-from veritas.indexing.store import IndexStore
-from veritas.ingestion.html import html_to_text
-from veritas.ingestion.pipeline import (
+from edgarproof.errors import IndexMismatchError
+from edgarproof.indexing.store import IndexStore
+from edgarproof.ingestion.html import html_to_text
+from edgarproof.ingestion.pipeline import (
     FilingSource,
     Ingestor,
     build_section_documents,
     fiscal_year_focus,
 )
-from veritas.models import HashEmbedding
+from edgarproof.models import HashEmbedding
 
 
 def test_documents_carry_provenance(sample_html: str, sample_source: FilingSource) -> None:

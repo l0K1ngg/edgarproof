@@ -1,10 +1,10 @@
 <div align="center">
 
-# Veritas
+# EdgarProof
 
 **Auditable agentic RAG over SEC 10-K filings: every claim is verified and cites an exact character span.**
 
-[![CI](https://github.com/OWNER/veritas/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/veritas/actions/workflows/ci.yml)
+[![CI](https://github.com/OWNER/edgarproof/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/edgarproof/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-informational)
@@ -12,9 +12,9 @@
 
 English | [简体中文](README_zh.md)
 
-<img src="docs/assets/search-demo.svg" alt="veritas search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
+<img src="docs/assets/search-demo.svg" alt="edgarproof search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
 
-<sub>Real output of <code>veritas search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
+<sub>Real output of <code>edgarproof search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
 
 </div>
 
@@ -32,10 +32,10 @@ English | [简体中文](README_zh.md)
 >   numbers. It is tested offline with a scripted fake LLM.
 > - GraphRAG is on the [roadmap](#roadmap), not in the code.
 
-## Why Veritas?
+## Why EdgarProof?
 
 Most RAG demos answer questions. Few can show **where each sentence came from**, or
-**prove with numbers** that each component helps. Veritas is built around three commitments:
+**prove with numbers** that each component helps. EdgarProof is built around three commitments:
 
 1. **Auditable.** The synthesizer must return atomic claims with evidence ids. A verifier
    checks each claim against its cited passages, and unsupported claims are dropped or sent to
@@ -81,33 +81,33 @@ across Items 1, 1A, 7 and 8. Setup, per-type breakdown and caveats are in [`eval
 ## Quickstart (about 5 minutes)
 
 ```bash
-git clone https://github.com/OWNER/veritas && cd veritas
+git clone https://github.com/OWNER/edgarproof && cd edgarproof
 uv sync                                                        # lean core, Python 3.10+ (add --all-extras for API, MCP, LanceDB)
-export VERITAS_SEC_USER_AGENT="Your Name you@example.com"      # required by SEC fair-access policy
+export EDGARPROOF_SEC_USER_AGENT="Your Name you@example.com"      # required by SEC fair-access policy
 
-uv run veritas ingest AAPL --years 1      # about 20 s here: 3 SEC requests + 65 MB embedding model
-uv run veritas search "What are Apple's main products?" -k 3
-uv run veritas facts get AAPL revenue -y 2025   # exact XBRL value + accession + filing URL
+uv run edgarproof ingest AAPL --years 1      # about 20 s here: 3 SEC requests + 65 MB embedding model
+uv run edgarproof search "What are Apple's main products?" -k 3
+uv run edgarproof facts get AAPL revenue -y 2025   # exact XBRL value + accession + filing URL
 ```
 
 No LLM key is needed for anything above. To ask the agent, point it at any
 OpenAI-compatible endpoint:
 
 ```bash
-export VERITAS_LLM_BASE_URL=https://api.deepseek.com/v1 VERITAS_LLM_MODEL=deepseek-chat VERITAS_LLM_API_KEY=sk-...
-uv run veritas ask "How did Apple's net sales change, and why?"
+export EDGARPROOF_LLM_BASE_URL=https://api.deepseek.com/v1 EDGARPROOF_LLM_MODEL=deepseek-chat EDGARPROOF_LLM_API_KEY=sk-...
+uv run edgarproof ask "How did Apple's net sales change, and why?"
 # a claim that fails verification pauses the run for review (default policy: on_failure)
-uv run veritas resume <thread-id> --action approve        # or reject / edit --answer "..."
+uv run edgarproof resume <thread-id> --action approve        # or reject / edit --answer "..."
 ```
 
 ### Install options
 
 | Install | What you get | Clean venv size |
 | --- | --- | ---: |
-| `pip install veritas-rag` | CLI, ingestion, hybrid search, facts, agent, evals (JSON vector store) | 368 MB |
-| `pip install 'veritas-rag[serve]'` | + FastAPI/SSE server and MCP server | |
-| `pip install 'veritas-rag[lancedb]'` | + embedded LanceDB vector store (42x faster index open) | |
-| `pip install 'veritas-rag[all]'` | everything above | 778 MB |
+| `pip install edgarproof` | CLI, ingestion, hybrid search, facts, agent, evals (JSON vector store) | 368 MB |
+| `pip install 'edgarproof[serve]'` | + FastAPI/SSE server and MCP server | |
+| `pip install 'edgarproof[lancedb]'` | + embedded LanceDB vector store (42x faster index open) | |
+| `pip install 'edgarproof[all]'` | everything above | 778 MB |
 
 Most of the core is the ONNX embedding stack (fastembed, onnxruntime) and llama-index-core; there
 is no torch. The reranker uses the same fastembed runtime, so it needs no extra.
@@ -116,8 +116,8 @@ is no torch. The reranker uses the same fastembed runtime, so it needs no extra.
 ### Serve it
 
 ```bash
-uv run veritas serve                      # REST + SSE on http://127.0.0.1:8000 (OpenAPI docs at /docs), needs [serve]
-uv run veritas mcp                        # MCP over stdio for Claude Desktop, Cursor and other clients
+uv run edgarproof serve                      # REST + SSE on http://127.0.0.1:8000 (OpenAPI docs at /docs), needs [serve]
+uv run edgarproof mcp                        # MCP over stdio for Claude Desktop, Cursor and other clients
 docker compose up -d                      # same API in a container (see docs/api.md)
 ```
 
@@ -138,12 +138,12 @@ USD cost and per-node timings. Langfuse tracing is optional and off by default. 
 ### Reproduce the evaluation
 
 ```bash
-uv run veritas ingest --preset large20 --years 3          # about 30 min on CPU the first time
+uv run edgarproof ingest --preset large20 --years 3          # about 30 min on CPU the first time
 uv run python eval/build_golden.py                        # re-locates every gold quote
-uv run veritas eval check-dataset
-uv run veritas eval retrieval            # and: --filters
-VERITAS_TABLE_MODE=markdown VERITAS_DATA_DIR=data_md uv run veritas ingest --preset large20 --years 3 --no-facts  # table ablation
-uv run veritas eval generation           # needs VERITAS_LLM_*
+uv run edgarproof eval check-dataset
+uv run edgarproof eval retrieval            # and: --filters
+EDGARPROOF_TABLE_MODE=markdown EDGARPROOF_DATA_DIR=data_md uv run edgarproof ingest --preset large20 --years 3 --no-facts  # table ablation
+uv run edgarproof eval generation           # needs EDGARPROOF_LLM_*
 ```
 
 ## Architecture
@@ -175,8 +175,8 @@ flowchart TD
 ```
 
 ```text
-src/veritas/
-├─ config.py, corpus.py   # settings (VERITAS_* env) and corpus presets
+src/edgarproof/
+├─ config.py, corpus.py   # settings (EDGARPROOF_* env) and corpus presets
 ├─ facts.py               # XBRL companyfacts -> SQLite, metric aliases, provenance
 ├─ models.py              # OpenAI-compatible LLM, scripted FakeLLM, local/hash embeddings
 ├─ ingestion/             # edgar.py (fair-access client), html.py, sections.py, pipeline.py
@@ -210,7 +210,7 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 
 ## Known limitations
 
-- **No generation-quality numbers yet.** The harness (`veritas eval generation`) is ready and
+- **No generation-quality numbers yet.** The harness (`edgarproof eval generation`) is ready and
   needs an LLM key.
 - **Single annotator.** The prose questions come from one annotator and the 28 numeric
   questions are templated by a script (values are XBRL-exact and spans verified). No
@@ -228,7 +228,7 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 - [x] **M2: Evaluation and agent core.** 57-filing corpus; 78-question golden set; retrieval ablation; LangGraph agent with CRAG retry, claim verification, HITL and SQLite checkpoints
 - [x] **M3: Serving and operations.** LanceDB store (42x faster open), FastAPI with SSE, MCP server, run cost and latency accounting, optional Langfuse, Docker
 - [x] **M4: Numbers and a harder eval.** XBRL facts tool with planner routing, 126-question golden set (Items 1A/7/8, numeric), table-rendering ablation, Item 8 F-page labelling, hot reload, rate limiting, lean core with extras
-- [ ] **M4.5: Generation baseline.** `veritas eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency), facts tool on vs off; planner filter-extraction tuning
+- [ ] **M4.5: Generation baseline.** `edgarproof eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency), facts tool on vs off; planner filter-extraction tuning
 - [ ] **M5: GraphRAG.** `PropertyGraphIndex` for entities and relations, a graph retriever as an agent tool, compared against LightRAG and GraphRAG on multi-hop questions
 - [ ] **M6: Larger and harder eval.** Second annotator, Item 7A and multi-year numeric questions, restatements, prompt-injection test set
 - [ ] **M7: Full ablation report and v0.1 release**
@@ -238,7 +238,7 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 [run-llama/sec-insights](https://github.com/run-llama/sec-insights) (a full-stack LlamaIndex app for
 SEC filings), [microsoft/graphrag](https://github.com/microsoft/graphrag) and
 [HKUDS/LightRAG](https://github.com/HKUDS/LightRAG) are excellent and influenced this project.
-Veritas has a narrower focus: per-claim verification with mechanically checkable spans,
+EdgarProof has a narrower focus: per-claim verification with mechanically checkable spans,
 abstention on unanswerable questions, and published ablations on a span-annotated golden set.
 
 ## Contributing
@@ -249,7 +249,7 @@ pytest, all offline.
 ## Data and disclaimer
 
 Filings are retrieved from SEC EDGAR under its [fair-access policy](https://www.sec.gov/os/accessing-edgar-data).
-Please set a real contact in `VERITAS_SEC_USER_AGENT`. Veritas is a research tool, **not investment advice**.
+Please set a real contact in `EDGARPROOF_SEC_USER_AGENT`. EdgarProof is a research tool, **not investment advice**.
 
 ## License
 

@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import pytest
 
-from veritas.config import Settings
-from veritas.errors import ConfigError
-from veritas.observability import tracing_callbacks
+from edgarproof.config import Settings
+from edgarproof.errors import ConfigError
+from edgarproof.observability import tracing_callbacks
 
 
 def test_tracing_is_off_by_default() -> None:

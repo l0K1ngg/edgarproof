@@ -1,5 +1,5 @@
 [project]
-name = "veritas-rag"
+name = "edgarproof"
 version = "0.1.0.dev0"
 description = "Auditable agentic RAG over SEC 10-K filings: claim-level verification, span-level citations, measured ablations."
 readme = "README.md"
@@ -39,18 +39,18 @@ dependencies = [
 ]
 
 [project.scripts]
-veritas = "veritas.cli:app"
+edgarproof = "edgarproof.cli:app"
 
 [project.urls]
-Homepage = "https://github.com/OWNER/veritas"
-Issues = "https://github.com/OWNER/veritas/issues"
+Homepage = "https://github.com/OWNER/edgarproof"
+Issues = "https://github.com/OWNER/edgarproof/issues"
 
 [project.optional-dependencies]
-# HTTP API (FastAPI + SSE) and MCP server: veritas serve / veritas mcp
+# HTTP API (FastAPI + SSE) and MCP server: edgarproof serve / edgarproof mcp
 serve = ["fastapi>=0.135", "uvicorn>=0.30", "mcp>=2.0"]
 # LanceDB vector backend (instant open, SQL pre-filters); without it: JSON "simple" backend
 lancedb = ["lancedb>=0.20"]
-all = ["veritas-rag[serve,lancedb,langfuse]"]
+all = ["edgarproof[serve,lancedb,langfuse]"]
 langfuse = [
     "langchain>=1.0 ; python_full_version < '3.11'",
     "langfuse>=3.0",
@@ -72,7 +72,7 @@ requires = ["hatchling>=1.26"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/veritas"]
+packages = ["src/edgarproof"]
 
 [tool.ruff]
 line-length = 100
@@ -85,12 +85,12 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PT", "PIE", "
 ignore = ["PLR0913", "PLR0917", "PLR2004", "PLR0911", "PLC0415"]
 
 [tool.ruff.lint.per-file-ignores]
-"src/veritas/agent/prompts.py" = ["E501"]
+"src/edgarproof/agent/prompts.py" = ["E501"]
 "eval/golden_source.py" = ["E501", "RUF001"]
 "tests/**" = ["PLR0915", "PT018", "PLR0913"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["veritas"]
+known-first-party = ["edgarproof"]
 
 [tool.mypy]
 python_version = "3.10"
@@ -123,7 +123,7 @@ addopts = "-ra --strict-markers"
 filterwarnings = ["ignore::DeprecationWarning:pydantic.*"]
 
 [tool.coverage.run]
-source = ["veritas"]
+source = ["edgarproof"]
 branch = true
 
 [tool.coverage.report]

@@ -12,13 +12,13 @@ import pytest
 from fastapi.testclient import TestClient
 from pydantic import SecretStr
 
+from edgarproof.agent import AgentConfig, ResearchAgent
+from edgarproof.api import AppServices, create_app
+from edgarproof.config import Settings
+from edgarproof.ingestion.pipeline import Ingestor
+from edgarproof.models import FakeLLM, HashEmbedding
+from edgarproof.retrieval import HybridRetriever
 from tests.helpers import checkpointer as sqlite_checkpointer
-from veritas.agent import AgentConfig, ResearchAgent
-from veritas.api import AppServices, create_app
-from veritas.config import Settings
-from veritas.ingestion.pipeline import Ingestor
-from veritas.models import FakeLLM, HashEmbedding
-from veritas.retrieval import HybridRetriever
 
 PLAN = json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer", "tickers": ["EXRB"]}]})
 SYNTH = json.dumps(
@@ -61,7 +61,7 @@ def _services(
             corpus=populated.store.corpus(),
             checkpointer=sqlite_checkpointer(tmp_path / "ckpt.sqlite"),
         )
-    error = "" if with_agent else "No LLM configured. Set VERITAS_LLM_BASE_URL ..."
+    error = "" if with_agent else "No LLM configured. Set EDGARPROOF_LLM_BASE_URL ..."
     return AppServices(settings, populated.store, retriever, agent, error)
 
 
@@ -187,7 +187,7 @@ def test_openapi_documents_endpoints(client: TestClient) -> None:
 
 
 def _with_facts(svc: AppServices, tmp_path: Path) -> AppServices:
-    from veritas.facts import FactsStore, parse_companyfacts
+    from edgarproof.facts import FactsStore, parse_companyfacts
 
     payload = json.loads(
         (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
@@ -240,7 +240,7 @@ def test_rate_limit_returns_429_with_retry_after(
 
 
 def test_token_bucket_refills() -> None:
-    from veritas.api.ratelimit import TokenBucketLimiter, retry_after_header
+    from edgarproof.api.ratelimit import TokenBucketLimiter, retry_after_header
 
     now = [0.0]
     limiter = TokenBucketLimiter(60, clock=lambda: now[0], max_keys=2)
@@ -261,8 +261,8 @@ def test_token_bucket_refills() -> None:
 def test_hot_reload_picks_up_new_filings(
     settings: Settings, populated: Ingestor, sample_html: str, sample_source: Any
 ) -> None:
-    from veritas.api.services import ServicesHolder
-    from veritas.indexing.store import index_generation
+    from edgarproof.api.services import ServicesHolder
+    from edgarproof.indexing.store import index_generation
 
     now = [0.0]
     holder = ServicesHolder(
@@ -290,7 +290,7 @@ def test_hot_reload_picks_up_new_filings(
 def test_failed_reload_keeps_serving(
     settings: Settings, populated: Ingestor, tmp_path: Path
 ) -> None:
-    from veritas.api.services import ServicesHolder
+    from edgarproof.api.services import ServicesHolder
 
     def boom(_: AppServices) -> AppServices:
         raise RuntimeError("half-written index")

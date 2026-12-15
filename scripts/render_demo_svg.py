@@ -1,6 +1,6 @@
-"""Render a real ``veritas search`` run to an SVG screenshot for the README.
+"""Render a real ``edgarproof search`` run to an SVG screenshot for the README.
 
-Usage (needs a built index, e.g. after ``veritas ingest MSFT --years 1``)::
+Usage (needs a built index, e.g. after ``edgarproof ingest MSFT --years 1``)::
 
     uv run python scripts/render_demo_svg.py docs/assets/search-demo.svg
 """
@@ -13,7 +13,7 @@ from pathlib import Path
 from rich.console import Console
 from typer.testing import CliRunner
 
-from veritas import cli
+from edgarproof import cli
 
 ARGS = [
     "search",
@@ -35,7 +35,7 @@ def main(out: Path) -> None:
     if result.exit_code != 0:
         raise SystemExit(result.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    cli.console.save_svg(str(out), title="veritas " + " ".join(ARGS[:1]) + ' "…" -t MSFT -i 7')
+    cli.console.save_svg(str(out), title="edgarproof " + " ".join(ARGS[:1]) + ' "…" -t MSFT -i 7')
     print(f"wrote {out}")
 
 

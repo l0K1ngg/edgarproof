@@ -6,7 +6,7 @@ from pathlib import Path
 import pytest
 from typer.testing import CliRunner
 
-from veritas.cli import app
+from edgarproof.cli import app
 
 FIXTURE = Path(__file__).parent / "fixtures" / "sample_10k.htm"
 runner = CliRunner()
@@ -14,7 +14,7 @@ runner = CliRunner()
 
 @pytest.fixture
 def env(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VERITAS_EMBED_PROVIDER", "hash")
+    monkeypatch.setenv("EDGARPROOF_EMBED_PROVIDER", "hash")
 
 
 def test_ingest_file_then_search_json(tmp_path: Path, env: None) -> None:
@@ -71,14 +71,14 @@ def test_search_empty_index_fails_cleanly(tmp_path: Path, env: None) -> None:
 def test_ingest_requires_user_agent(
     tmp_path: Path, env: None, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.delenv("VERITAS_SEC_USER_AGENT", raising=False)
+    monkeypatch.delenv("EDGARPROOF_SEC_USER_AGENT", raising=False)
     res = runner.invoke(app, ["--data-dir", str(tmp_path), "ingest", "AAPL"])
     assert res.exit_code == 1
     assert "User-Agent" in res.output
 
 
 def test_config_masks_secrets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setenv("VERITAS_LLM_API_KEY", "sk-very-secret")
+    monkeypatch.setenv("EDGARPROOF_LLM_API_KEY", "sk-very-secret")
     res = runner.invoke(app, ["config"])
     assert res.exit_code == 0
     assert "sk-very-secret" not in res.output
@@ -98,7 +98,7 @@ def test_serve_wires_uvicorn(tmp_path: Path, env: None, monkeypatch: pytest.Monk
     assert calls["host"] == "0.0.0.0"
     assert calls["port"] == 8000
     assert type(calls["app"]).__name__ == "FastAPI"
-    assert "without VERITAS_API_KEY" in res.output
+    assert "without EDGARPROOF_API_KEY" in res.output
 
 
 def test_mcp_command_runs_stdio(tmp_path: Path, env: None, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -124,13 +124,13 @@ def test_serve_without_extra_prints_install_hint(
     )
     res = runner.invoke(app, ["--data-dir", str(tmp_path), "serve"])
     assert res.exit_code == 1
-    assert "veritas-rag[serve]" in "".join(res.output.split())
+    assert "edgarproof[serve]" in "".join(res.output.split())
 
 
 def test_facts_cli(tmp_path: Path, env: None) -> None:
     import json as _json
 
-    from veritas.facts import FactsStore, parse_companyfacts
+    from edgarproof.facts import FactsStore, parse_companyfacts
 
     payload = _json.loads(
         (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()

@@ -3,16 +3,17 @@
 from __future__ import annotations
 
 import importlib.util
+import os
 import socket
 from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
 
-from veritas.config import Settings
-from veritas.indexing.store import IndexStore
-from veritas.ingestion.pipeline import FilingSource, Ingestor
-from veritas.models import HashEmbedding
+from edgarproof.config import Settings
+from edgarproof.indexing.store import IndexStore
+from edgarproof.ingestion.pipeline import FilingSource, Ingestor
+from edgarproof.models import HashEmbedding
 
 from .helpers import close_checkpointers
 
@@ -33,8 +34,10 @@ def _no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
 @pytest.fixture(autouse=True)
 def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    for var in ("VERITAS_LLM_BASE_URL", "VERITAS_LLM_API_KEY", "VERITAS_LLM_MODEL"):
+    for var in ("EDGARPROOF_LLM_BASE_URL", "EDGARPROOF_LLM_API_KEY", "EDGARPROOF_LLM_MODEL"):
         monkeypatch.delenv(var, raising=False)
+    for var in [v for v in os.environ if v.startswith("VERITAS_")]:  # legacy prefix
+        monkeypatch.delenv(var)
     monkeypatch.chdir(tmp_path)  # ignore any developer .env
 
 

@@ -4,9 +4,9 @@ from collections.abc import Sequence
 
 import pytest
 
-from veritas.ingestion.pipeline import FilingSource, Ingestor
-from veritas.models import HashEmbedding
-from veritas.retrieval import (
+from edgarproof.ingestion.pipeline import FilingSource, Ingestor
+from edgarproof.models import HashEmbedding
+from edgarproof.retrieval import (
     CrossEncoderRerank,
     HybridRetriever,
     SearchFilters,
@@ -80,7 +80,7 @@ def test_llamaindex_retriever_interface(populated: Ingestor, embed: HashEmbeddin
 
 
 def test_empty_store(store: object, embed: HashEmbedding) -> None:
-    from veritas.indexing.store import IndexStore
+    from edgarproof.indexing.store import IndexStore
 
     assert isinstance(store, IndexStore)
     assert HybridRetriever(store, embed).search("anything") == []

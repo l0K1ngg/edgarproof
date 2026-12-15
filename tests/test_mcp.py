@@ -9,12 +9,12 @@ from typing import Any
 import anyio
 from mcp import Client
 
-from veritas.api import AppServices
-from veritas.api.mcp_server import build_mcp_server
-from veritas.config import Settings
-from veritas.ingestion.pipeline import Ingestor
-from veritas.models import FakeLLM, HashEmbedding
-from veritas.retrieval import HybridRetriever
+from edgarproof.api import AppServices
+from edgarproof.api.mcp_server import build_mcp_server
+from edgarproof.config import Settings
+from edgarproof.ingestion.pipeline import Ingestor
+from edgarproof.models import FakeLLM, HashEmbedding
+from edgarproof.retrieval import HybridRetriever
 
 
 def _call(services: AppServices, tool: str, args: dict[str, Any]) -> Any:
@@ -71,7 +71,7 @@ def test_ask_without_llm_is_a_tool_error(
 def test_ask_with_agent(
     settings: Settings, populated: Ingestor, embed: HashEmbedding, tmp_path: Path
 ) -> None:
-    from veritas.agent import AgentConfig, ResearchAgent
+    from edgarproof.agent import AgentConfig, ResearchAgent
 
     script = {
         "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
@@ -92,7 +92,7 @@ def test_ask_with_agent(
 def test_financial_facts_tool(
     settings: Settings, populated: Ingestor, embed: HashEmbedding, tmp_path: Path
 ) -> None:
-    from veritas.facts import FactsStore, parse_companyfacts
+    from edgarproof.facts import FactsStore, parse_companyfacts
 
     payload = json.loads(
         (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()

@@ -4,9 +4,9 @@ import math
 
 import pytest
 
-from veritas.config import Settings
-from veritas.errors import ConfigError
-from veritas.models import FakeLLM, HashEmbedding, build_embed_model, build_llm
+from edgarproof.config import Settings
+from edgarproof.errors import ConfigError
+from edgarproof.models import FakeLLM, HashEmbedding, build_embed_model, build_llm
 
 
 def test_fake_llm_scripted_and_deterministic() -> None:

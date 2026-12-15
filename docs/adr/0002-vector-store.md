@@ -39,7 +39,7 @@ Qualitative findings:
 
 ## Decision
 
-Use **LanceDB** with a small first-party adapter (`veritas.indexing.vectors.LanceVectorStore`,
+Use **LanceDB** with a small first-party adapter (`edgarproof.indexing.vectors.LanceVectorStore`,
 about 120 lines) that implements LlamaIndex's `BasePydanticVectorStore`. The adapter has:
 
 * an explicit Arrow schema with `id`, `ref_doc_id`, `vector`, and the filter columns
@@ -49,7 +49,7 @@ about 120 lines) that implements LlamaIndex's `BasePydanticVectorStore`. The ada
   escaped, so planner- or user-supplied filters cannot inject SQL (covered by a test);
 * empty results instead of exceptions, and `optimize()` compaction on persist.
 
-The backend stays pluggable (`VERITAS_VECTOR_BACKEND=lancedb|simple`). The same contract
+The backend stays pluggable (`EDGARPROOF_VECTOR_BACKEND=lancedb|simple`). The same contract
 test suite runs against every backend. A legacy `vectors.json` is migrated automatically on
 first open and kept as `vectors.json.bak`.
 

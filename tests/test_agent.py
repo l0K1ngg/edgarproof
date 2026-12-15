@@ -10,21 +10,21 @@ import pytest
 from langchain_core.callbacks import BaseCallbackHandler
 from llama_index.core.base.llms.types import CompletionResponse
 
-from tests.helpers import checkpointer as sqlite_checkpointer
-from veritas.agent import AgentConfig, ResearchAgent
-from veritas.agent.graph import _Plan
-from veritas.agent.state import Evidence, merge_evidence
-from veritas.agent.structured import (
+from edgarproof.agent import AgentConfig, ResearchAgent
+from edgarproof.agent.graph import _Plan
+from edgarproof.agent.state import Evidence, merge_evidence
+from edgarproof.agent.structured import (
     StructuredOutputError,
     complete_json,
     extract_json,
     metered,
     usage_from_response,
 )
-from veritas.errors import RunNotPausedError, UnknownThreadError
-from veritas.ingestion.pipeline import Ingestor
-from veritas.models import FakeLLM, HashEmbedding
-from veritas.retrieval import HybridRetriever
+from edgarproof.errors import RunNotPausedError, UnknownThreadError
+from edgarproof.ingestion.pipeline import Ingestor
+from edgarproof.models import FakeLLM, HashEmbedding
+from edgarproof.retrieval import HybridRetriever
+from tests.helpers import checkpointer as sqlite_checkpointer
 
 PLAN_1 = json.dumps(
     {"sub_queries": [{"query": "Taiwan contract manufacturer supply chain", "tickers": ["EXRB"]}]}
@@ -381,7 +381,7 @@ def test_tracing_callbacks_see_every_node(populated: Ingestor, embed: HashEmbedd
     recorder = _Recorder()
     agent, _ = make_agent(populated, embed, HAPPY, callbacks=[recorder])
     agent.invoke("q")
-    assert "veritas.ask" in recorder.chains
+    assert "edgarproof.ask" in recorder.chains
     assert {"plan", "retrieve", "verify"} <= set(recorder.chains)
 
 
@@ -428,7 +428,7 @@ def test_resume_rejects_unknown_and_finished_threads(
 
 
 def _facts_store(tmp_path: Path) -> Any:
-    from veritas.facts import FactsStore, parse_companyfacts
+    from edgarproof.facts import FactsStore, parse_companyfacts
 
     payload = json.loads(
         (Path(__file__).parent / "fixtures" / "companyfacts_exrb.json").read_text()
@@ -479,7 +479,7 @@ def test_planner_routes_numeric_subquery_to_facts_tool(
 def test_facts_tool_defaults_to_latest_years_and_falls_back_to_text(
     populated: Ingestor, embed: HashEmbedding, tmp_path: Path
 ) -> None:
-    from veritas.agent.state import SubQuery
+    from edgarproof.agent.state import SubQuery
 
     with _facts_store(tmp_path) as facts:
         agent = ResearchAgent(
