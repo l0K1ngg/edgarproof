@@ -1,0 +1,112 @@
+[project]
+name = "veritas-rag"
+version = "0.1.0.dev0"
+description = "Auditable, evaluable Agentic GraphRAG research engine over long public documents (SEC filings, arXiv)."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Kewei Li" }]
+requires-python = ">=3.10"
+keywords = ["rag", "graphrag", "llamaindex", "langgraph", "sec", "edgar", "agents", "evaluation"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Intended Audience :: Developers",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Scientific/Engineering :: Artificial Intelligence",
+  "Typing :: Typed",
+]
+dependencies = [
+  "llama-index-core>=0.14,<0.15",
+  "llama-index-retrievers-bm25>=0.6",
+  "llama-index-embeddings-fastembed>=0.5",
+  "llama-index-llms-openai-like>=0.5",
+  "fastembed>=0.7",
+  "pydantic>=2.7",
+  "pydantic-settings>=2.4",
+  "httpx>=0.27",
+  "beautifulsoup4>=4.12",
+  "lxml>=5.0",
+  "typer>=0.12",
+  "rich>=13.0",
+]
+
+[project.scripts]
+veritas = "veritas.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/OWNER/veritas"
+Issues = "https://github.com/OWNER/veritas/issues"
+
+[dependency-groups]
+dev = [
+  "pytest>=8.0",
+  "pytest-cov>=5.0",
+  "ruff>=0.8",
+  "mypy>=1.13",
+  "pre-commit>=4.0",
+  "respx>=0.21",
+  "types-beautifulsoup4",
+]
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/veritas"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "N", "C4", "PT", "PIE", "RET", "TID", "PL"]
+ignore = ["PLR0913", "PLR0917", "PLR2004", "PLR0911", "PLC0415"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["PLR0915", "PT018", "PLR0913"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["veritas"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+files = ["src", "tests"]
+plugins = ["pydantic.mypy"]
+warn_unreachable = true
+
+[[tool.mypy.overrides]]
+module = [
+  "bm25s.*",
+  "Stemmer.*",
+  "fastembed.*",
+  # LlamaIndex integration packages do not ship py.typed (llama-index-core does).
+  "llama_index.llms.openai_like.*",
+  "llama_index.embeddings.fastembed.*",
+  "llama_index.retrievers.bm25.*",
+]
+ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+module = ["tests.*"]
+disallow_untyped_decorators = false
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+filterwarnings = ["ignore::DeprecationWarning:pydantic.*"]
+
+[tool.coverage.run]
+source = ["veritas"]
+branch = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
