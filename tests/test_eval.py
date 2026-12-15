@@ -14,6 +14,7 @@ from edgarproof.eval.dataset import (
     GoldEvidence,
     GoldFilters,
     GoldQuestion,
+    QuestionType,
     load_dataset,
     save_dataset,
     verify_dataset,
@@ -251,3 +252,42 @@ def test_cli_eval_generation_runs_once_an_llm_is_configured(
     assert saved["summary"]["mean_tokens"] > 0
     assert isinstance(saved["per_question"][0]["citation_hit"], bool)
     assert (out / "generation.md").exists()
+
+
+def test_numeric_match_accepts_any_scale_and_rounding() -> None:
+    from edgarproof.eval.dataset import GoldNumeric
+    from edgarproof.eval.generation import numeric_match
+
+    gold = GoldNumeric(
+        metric="revenue",
+        concept="us-gaap:Revenues",
+        value=416_161_000_000.0,
+        unit="USD",
+        text_value="416,161",
+        accession="0000320193-25-000079",
+    )
+    assert numeric_match("Net sales were $416,161 million.", gold)
+    assert numeric_match("Revenue reached $416.2 billion in fiscal 2025.", gold)
+    assert numeric_match("Total: 416161000000 USD", gold)
+    assert not numeric_match("Revenue was $391.0 billion.", gold)
+    assert not numeric_match("I cannot find this.", gold)
+    eps = gold.model_copy(update={"value": 7.46, "unit": "USD/shares", "text_value": "7.46"})
+    assert numeric_match("Diluted EPS was $7.46.", eps)
+    assert not numeric_match("Diluted EPS was $6.08.", eps)
+
+
+def test_stratified_sample_is_deterministic_and_covers_types() -> None:
+    from edgarproof.eval.generation import stratified_sample
+
+    qs = [_q(f"s{i:02d}", "single_hop") for i in range(40)] + [
+        _q(f"u{i:02d}", "unanswerable") for i in range(4)
+    ]
+    a = stratified_sample(qs, 10, min_per_type=3)
+    assert a == stratified_sample(qs, 10, min_per_type=3)
+    assert sum(q.type == "unanswerable" for q in a) == 3
+    assert sum(q.type == "single_hop" for q in a) == 9
+    assert [q.id for q in a] == sorted(q.id for q in a)
+
+
+def _q(qid: str, qtype: QuestionType) -> GoldQuestion:
+    return GoldQuestion.model_construct(id=qid, type=qtype, question=qid, answer="")

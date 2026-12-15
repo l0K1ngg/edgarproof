@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
+import re
 import statistics
 import time
-from collections.abc import Sequence
+from collections import defaultdict
+from collections.abc import Callable, Sequence
 from typing import Any
 
 from llama_index.core.llms.llm import LLM
@@ -15,7 +18,7 @@ from edgarproof.agent.graph import ResearchAgent
 from edgarproof.agent.result import RunResult
 from edgarproof.agent.state import evidence_id
 from edgarproof.agent.structured import StructuredOutputError, complete_json
-from edgarproof.eval.dataset import GoldQuestion
+from edgarproof.eval.dataset import GoldNumeric, GoldQuestion
 from edgarproof.eval.metrics import Span, overlaps
 
 
@@ -33,8 +36,78 @@ def _cited_spans(result: RunResult) -> list[Span]:
     return spans
 
 
+_NUMBER = re.compile(
+    r"(-?\$?\(?\d[\d,]*(?:\.\d+)?)\)?\s*(thousand|million|billion|trillion|[kmb]n?\b)?", re.I
+)
+_SCALE = {
+    "thousand": 1e3,
+    "k": 1e3,
+    "million": 1e6,
+    "m": 1e6,
+    "mn": 1e6,
+    "billion": 1e9,
+    "b": 1e9,
+    "bn": 1e9,
+    "trillion": 1e12,
+}
+
+
+def numbers_in(text: str) -> list[float]:
+    """Every number in *text*, also scaled by a following thousand/million/billion word."""
+    out: list[float] = []
+    for raw, scale in _NUMBER.findall(text):
+        digits = raw.replace("$", "").replace("(", "").replace(",", "")
+        try:
+            value = float(digits)
+        except ValueError:
+            continue
+        out.append(value)
+        if scale:
+            out.append(value * _SCALE[scale.lower()])
+    return out
+
+
+def numeric_match(answer: str, gold: GoldNumeric, rel_tol: float = 0.005) -> bool:
+    """Deterministic check that *answer* states the XBRL value (rounding tolerated).
+
+    Accepts the value in any scale ("$416.2 billion", "416,161 million", "$7.46"), and the
+    value as printed in the filing's table.
+    """
+    if gold.text_value and gold.text_value in answer:
+        return True
+    target = abs(gold.value)
+    if target == 0:
+        return any(v == 0 for v in numbers_in(answer))
+    for v in numbers_in(answer):
+        for scaled in (v, v * 1e3, v * 1e6, v * 1e9):
+            # rounding to the stated precision: "$416.2 billion" vs 416,161 million
+            if abs(abs(scaled) - target) <= max(rel_tol * target, 0.0051):
+                return True
+    return False
+
+
+def stratified_sample(
+    questions: Sequence[GoldQuestion], n: int, min_per_type: int = 8, seed: str = "edgarproof"
+) -> list[GoldQuestion]:
+    """A deterministic, roughly proportional sample of *n* questions across question types."""
+    by_type: dict[str, list[GoldQuestion]] = defaultdict(list)
+    for q in questions:
+        by_type[q.type].append(q)
+    total = len(questions)
+    picked: list[GoldQuestion] = []
+    for qs in (by_type[t] for t in sorted(by_type)):
+        k = min(len(qs), max(min_per_type, round(n * len(qs) / total)))
+        ranked = sorted(qs, key=lambda q: hashlib.sha256(f"{seed}:{q.id}".encode()).hexdigest())
+        picked.extend(ranked[:k])
+    order = {q.id: i for i, q in enumerate(questions)}
+    return sorted(picked, key=lambda q: order[q.id])
+
+
 def evaluate_generation(
-    agent: ResearchAgent, judge: LLM, questions: Sequence[GoldQuestion]
+    agent: ResearchAgent,
+    judge: LLM,
+    questions: Sequence[GoldQuestion],
+    on_row: Callable[[dict[str, Any]], None] | None = None,
 ) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for q in questions:
@@ -42,8 +115,9 @@ def evaluate_generation(
         try:
             result = agent.invoke(q.question)
             error = ""
-        except StructuredOutputError as exc:
-            result, error = RunResult(status="abstained", reason="agent error"), str(exc)
+        except Exception as exc:  # one failed question must not end a long eval
+            result = RunResult(status="abstained", reason="agent error")
+            error = f"{type(exc).__name__}: {exc}"
         latency = time.perf_counter() - t0
         gold = [Span(e.accession, e.char_start, e.char_end) for e in q.evidence]
         cited = _cited_spans(result)
@@ -60,26 +134,30 @@ def evaluate_generation(
             except StructuredOutputError as exc:
                 judgement = _Judgement(score=0, reason=f"judge error: {exc}")
         checks = result.checks
-        rows.append(
-            {
-                "id": q.id,
-                "type": q.type,
-                "answerable": q.answerable,
-                "status": "error" if error else result.status,
-                "answer": result.answer,
-                "correct": int(judgement.score == 1),
-                "judge_reason": judgement.reason,
-                "citation_hit": bool(gold and any(overlaps(c, g) for c in cited for g in gold)),
-                "claims_supported": sum(c["supported"] for c in checks),
-                "claims_checked": len(checks),
-                "llm_calls": result.stats.llm_calls,
-                "prompt_tokens": result.stats.prompt_tokens,
-                "completion_tokens": result.stats.completion_tokens,
-                "cost_usd": result.stats.cost_usd,
-                "latency_s": latency,
-                "error": error,
-            }
-        )
+        value_match = numeric_match(result.answer, q.numeric) if q.numeric else None
+        row: dict[str, Any] = {
+            "id": q.id,
+            "type": q.type,
+            "answerable": q.answerable,
+            "status": "error" if error else result.status,
+            "answer": result.answer,
+            "correct": int(judgement.score == 1),
+            "value_match": value_match,
+            "tools": sorted({str(e.get("kind", "text")) for e in result.evidence}),
+            "judge_reason": judgement.reason,
+            "citation_hit": bool(gold and any(overlaps(c, g) for c in cited for g in gold)),
+            "claims_supported": sum(c["supported"] for c in checks),
+            "claims_checked": len(checks),
+            "llm_calls": result.stats.llm_calls,
+            "prompt_tokens": result.stats.prompt_tokens,
+            "completion_tokens": result.stats.completion_tokens,
+            "cost_usd": result.stats.cost_usd,
+            "latency_s": latency,
+            "error": error,
+        }
+        rows.append(row)
+        if on_row is not None:
+            on_row(row)
     return {"summary": summarize_generation(rows), "per_question": rows}
 
 
@@ -91,6 +169,7 @@ def summarize_generation(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
     answered = [r for r in ans if r["status"] in ("answered", "reviewed")]
     checked = sum(r["claims_checked"] for r in rows)
     lat = sorted(r["latency_s"] for r in rows)
+    numeric = [r for r in rows if r.get("value_match") is not None]
     return {
         "n": len(rows),
         "accuracy": statistics.mean(r["correct"] for r in rows),
@@ -117,6 +196,13 @@ def summarize_generation(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
         "latency_p50_s": lat[len(lat) // 2],
         "latency_p95_s": lat[min(len(lat) - 1, int(0.95 * len(lat)))],
         "errors": sum(bool(r["error"]) for r in rows),
+        "value_match_rate": (
+            statistics.mean(bool(r["value_match"]) for r in numeric) if numeric else None
+        ),
+        "accuracy_by_type": {
+            t: statistics.mean(r["correct"] for r in rows if r["type"] == t)
+            for t in sorted({r["type"] for r in rows})
+        },
     }
 
 
@@ -124,6 +210,10 @@ def generation_markdown(results: dict[str, Any], title: str) -> str:
     s = results["summary"]
     lines = [f"### {title}", "", "| Metric | Value |", "| --- | ---: |"]
     for key, value in s.items():
+        if isinstance(value, dict):
+            for sub, subvalue in value.items():
+                lines.append(f"| {key}: {sub} | {subvalue:.3f} |")
+            continue
         shown = "n/a" if value is None else (f"{value:.3f}" if isinstance(value, float) else value)
         lines.append(f"| {key} | {shown} |")
     return "\n".join(lines) + "\n"

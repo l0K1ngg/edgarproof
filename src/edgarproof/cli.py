@@ -603,25 +603,58 @@ def eval_generation(
     rerank: Annotated[bool, typer.Option(help="Rerank inside the agent.")] = False,
     out: Annotated[Path, typer.Option(help="Results directory.")] = DEFAULT_RESULTS,
     name: Annotated[str, typer.Option(help="Result file stem.")] = "generation",
+    sample: Annotated[
+        int | None, typer.Option(help="Deterministic stratified sample of about N questions.")
+    ] = None,
+    types: Annotated[
+        str | None, typer.Option(help="Comma-separated question types to keep.")
+    ] = None,
+    facts: Annotated[
+        bool, typer.Option(help="Give the agent the XBRL facts tool (--no-facts: text only).")
+    ] = True,
 ) -> None:
     """End-to-end agent eval with an LLM judge (needs EDGARPROOF_LLM_*)."""
+    from contextlib import nullcontext
+
     from edgarproof.eval.dataset import load_dataset
-    from edgarproof.eval.generation import evaluate_generation, generation_markdown
+    from edgarproof.eval.generation import (
+        evaluate_generation,
+        generation_markdown,
+        stratified_sample,
+    )
     from edgarproof.models import build_llm
     from edgarproof.services import make_agent, open_facts, open_store
 
     settings = _settings(ctx)
     try:
         store = open_store(settings)
-        with open_facts(settings) as facts:
-            agent = make_agent(settings, store, review_policy="never", rerank=rerank, facts=facts)
-            questions = load_dataset(dataset)[:limit]
-            results = evaluate_generation(agent, build_llm(settings), questions)
+        questions = load_dataset(dataset)
+        if sample is not None:
+            questions = stratified_sample(questions, sample)
+        if types:
+            keep = {t.strip() for t in types.split(",")}
+            questions = [q for q in questions if q.type in keep]
+        questions = questions[:limit]
+        out.mkdir(parents=True, exist_ok=True)
+        progress = out / f"{name}.progress.jsonl"
+        progress.write_text("")
+
+        def on_row(row: dict[str, object]) -> None:
+            with progress.open("a", encoding="utf-8") as fh:
+                fh.write(json.dumps(row, default=str) + "\n")
+
+        with open_facts(settings) if facts else nullcontext() as facts_store:
+            agent = make_agent(
+                settings, store, review_policy="never", rerank=rerank, facts=facts_store
+            )
+            results = evaluate_generation(agent, build_llm(settings), questions, on_row=on_row)
+        progress.unlink()
     except EdgarProofError as exc:
         raise _fail(exc) from exc
     results["model"] = settings.llm_model
+    results["facts_tool"] = facts
+    results["question_ids"] = [q.id for q in questions]
     md = generation_markdown(results, f"Generation ({settings.llm_model})")
-    out.mkdir(parents=True, exist_ok=True)
     (out / f"{name}.json").write_text(json.dumps(results, indent=2, default=str) + "\n")
     (out / f"{name}.md").write_text(md)
     typer.echo(md)
