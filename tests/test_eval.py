@@ -291,3 +291,25 @@ def test_stratified_sample_is_deterministic_and_covers_types() -> None:
 
 def _q(qid: str, qtype: QuestionType) -> GoldQuestion:
     return GoldQuestion.model_construct(id=qid, type=qtype, question=qid, answer="")
+
+
+def test_abstaining_on_an_answerable_question_is_wrong_even_if_the_judge_says_ok(
+    populated: Ingestor, sample_source: FilingSource, embed: HashEmbedding
+) -> None:
+    qs = _gold(populated, sample_source)[:1]
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True})],
+        "TASK: SYNTHESIZE": [json.dumps({"answerable": False, "claims": []})],
+        "TASK: JUDGE": [json.dumps({"score": 1})],
+    }
+    agent = ResearchAgent(
+        FakeLLM(script=script),
+        HybridRetriever(populated.store, embed, top_k=5),
+        AgentConfig(max_attempts=0),
+    )
+    res = evaluate_generation(agent, FakeLLM(script=script), qs)
+    row = res["per_question"][0]
+    assert row["status"] == "abstained"
+    assert row["correct"] == 0
+    assert row["judge_reason"] == "abstained on an answerable question"

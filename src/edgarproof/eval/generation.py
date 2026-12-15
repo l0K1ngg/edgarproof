@@ -122,7 +122,10 @@ def evaluate_generation(
         gold = [Span(e.accession, e.char_start, e.char_end) for e in q.evidence]
         cited = _cited_spans(result)
         judgement = _Judgement(score=0, reason="agent error")
-        if not error:
+        if not error and q.answerable and result.status == "abstained":
+            # Deterministic: declining an answerable question is wrong, whatever a judge says.
+            judgement = _Judgement(score=0, reason="abstained on an answerable question")
+        elif not error:
             prompt = prompts.JUDGE.format(
                 question=q.question,
                 answerable=q.answerable,
