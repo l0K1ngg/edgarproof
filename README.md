@@ -59,6 +59,8 @@ Most RAG demos answer questions. Few can show **where each sentence came from**,
 
 ## How it compares
 
+Real answers, including a failure, are in [docs/examples.md](docs/examples.md).
+
 A typical "chat with SEC filings" demo is one retriever plus one prompt. This is our
 characterisation of that pattern, not a claim about any specific project.
 
