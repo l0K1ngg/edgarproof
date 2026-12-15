@@ -7,7 +7,7 @@ license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Kewei Li" }]
 requires-python = ">=3.10"
-keywords = ["rag", "graphrag", "llamaindex", "langgraph", "sec", "edgar", "agents", "evaluation"]
+keywords = ["rag", "llamaindex", "langgraph", "sec", "edgar", "agents", "evaluation"]
 classifiers = [
   "Development Status :: 2 - Pre-Alpha",
   "Intended Audience :: Developers",

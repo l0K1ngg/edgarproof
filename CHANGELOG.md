@@ -4,6 +4,20 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Changed (post-baseline optimisation round)
+- **Agent**: planner rules for comparisons (one sub-query per company and period, split in code when the model does
+  not), guessed Item filters dropped unless the question names an Item, partial answers with an explicit
+  "Not found in the evidence" list instead of all-or-nothing abstention, round-robin evidence selection across
+  sub-queries, full-chunk passages (10 x 2,600 characters instead of 15 x 1,500), first-JSON-object parsing.
+- **LLM calls**: hard wall-clock timeout per call (default 180 s), bounded retries with backoff
+  (EDGARPROOF_LLM_TIMEOUT_S, _MAX_RETRIES, _RETRY_BACKOFF_S). Client-side retries are off.
+- **Eval**: generation --resume, --question-timeout-s, judge failures become error rows, eval rescore,
+  scripts/watch_eval.sh watchdog.
+- **Parser**: PepsiCo (statements inside Item 7) and Intel (cross-reference layout) financial statements are
+  labelled Item 8. Re-run: edgarproof ingest PEP INTC --years 3 --no-facts.
+- **SEC User-Agent** has no default and placeholder values are rejected with a help message.
+- XBRL fact evidence states that values are as first reported.
+
 ### Changed (rename)
 - **The project is now EdgarProof.** PyPI distribution, import package and CLI are all `edgarproof`
   (was `veritas-rag` / `veritas`). Environment variables use the `EDGARPROOF_` prefix; legacy
