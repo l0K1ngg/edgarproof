@@ -44,7 +44,8 @@ curl -s 'localhost:8000/v1/facts?ticker=AAPL&metric=revenue&fiscal_year=2025'
 operating_income, eps_diluted, total_assets, operating_cash_flow, capital_expenditures, ...)
 or any XBRL concept such as `us-gaap:MarketableSecuritiesCurrent` (`edgarproof facts concepts AAPL marketable`).
 When a value is repeated in later 10-Ks, the filing that first reported it is the provenance;
-restated values are not surfaced yet.
+restated values are not applied. Every fact's evidence text says "as first reported; later
+restatements are not applied", so an answer built on it carries that caveat.
 
 ### Hot reload and rate limiting
 

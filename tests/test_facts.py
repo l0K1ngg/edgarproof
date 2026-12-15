@@ -79,6 +79,7 @@ def test_fact_provenance_and_formatting(store: FactsStore) -> None:
     assert "fiscal 2025 (2025-01-01 to 2025-12-31)" in text
     assert "exact value 1,250,500,000 USD" in text
     assert "0009999999-26-000001" in text
+    assert "as first reported; later restatements are not applied" in text
     d = fact.to_dict()
     assert d["concept"] == "us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"
     assert d["period_end"] == "2025-12-31"

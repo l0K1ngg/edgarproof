@@ -286,7 +286,10 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
   inter-annotator agreement yet.
 - **Section layouts.** PEP prints its financial statements inside Item 7 and INTC uses a
   non-Item layout, so those statements are not labelled Item 8.
-- **Facts are as originally reported.** Later restatements of a value are not surfaced.
+- **Facts are first-reported values.** Each XBRL fact is the value from the 10-K whose own fiscal
+  year it is. If a later filing restates it (a recast segment, a changed accounting policy), the
+  restated number is not used, and the evidence text the agent sees says so. Check the linked
+  filing for the current figure.
 - **10-K Items only.** Banks that file the annual report as exhibit 13 are not supported yet.
 - **Single-process serving.** The rate limiter is in-process and sees the proxy's IP behind a
   reverse proxy; limit there for multi-worker deployments.

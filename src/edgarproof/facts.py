@@ -133,7 +133,8 @@ class Fact:
             f"{self.ticker} fiscal {self.fiscal_year} ({self.period}): {self.label} "
             f"[{self.taxonomy}:{self.concept}] = {self.display} "
             f"(exact value {_exact(self.value)} {self.unit}). Source: XBRL data of "
-            f"{self.form} accession {self.accession}, filed {self.filed}."
+            f"{self.form} accession {self.accession}, filed {self.filed}. "
+            "The value is as first reported; later restatements are not applied."
         )
 
     def to_dict(self) -> dict[str, Any]:
