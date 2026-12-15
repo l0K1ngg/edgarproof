@@ -117,7 +117,7 @@ EdgarProof 围绕三个原则构建：
 ```bash
 git clone https://github.com/OWNER/edgarproof && cd edgarproof
 uv sync                                                        # 精简核心，Python 3.10+（加 --all-extras 安装 API、MCP、LanceDB）
-export EDGARPROOF_SEC_USER_AGENT="Your Name you@example.com"      # SEC 访问规范要求提供联系方式
+export EDGARPROOF_SEC_USER_AGENT="<你的姓名> <你的邮箱>"   # SEC 要求提供真实联系方式，没有默认值
 
 uv run edgarproof ingest AAPL --years 1      # 实测约 20 秒：3 次 SEC 请求 + 下载 65 MB 向量模型
 uv run edgarproof search "What are Apple's main products?" -k 3

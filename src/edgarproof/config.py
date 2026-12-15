@@ -71,7 +71,7 @@ class Settings(BaseSettings):
     # --- SEC EDGAR -------------------------------------------------------------------
     sec_user_agent: str = Field(
         default="",
-        description="Descriptive User-Agent required by SEC, e.g. 'Your Name you@example.com'.",
+        description="Required by the SEC: your name and a working email. No default.",
     )
     sec_max_requests_per_second: float = Field(default=5.0, gt=0, le=SEC_MAX_RPS)
 
@@ -175,11 +175,20 @@ class Settings(BaseSettings):
         return f"{self.embed_provider}:{self.embed_model}"
 
     def require_sec_user_agent(self) -> str:
-        """Return the SEC User-Agent or fail with an actionable message."""
+        """Return the SEC User-Agent or fail with an actionable message.
+
+        SEC fair-access rules require every automated client to identify itself with a
+        real contact, so there is deliberately no default and placeholders are rejected.
+        """
         ua = self.sec_user_agent.strip()
-        if not ua or "@" not in ua:
+        placeholder = any(d in ua.lower() for d in ("@example.", "you@", "your.email", "<"))
+        if not ua or "@" not in ua or placeholder:
             raise ConfigError(
-                "SEC requires a descriptive User-Agent with a contact email. "
-                "Set EDGARPROOF_SEC_USER_AGENT='Your Name your.email@example.com'."
+                "EDGARPROOF_SEC_USER_AGENT is not set to a real contact. The SEC requires a "
+                "User-Agent that names you and gives a working email, and there is no default "
+                "on purpose.\n"
+                '  export EDGARPROOF_SEC_USER_AGENT="Jane Doe jane@your-domain.org"  '
+                "(your own name and email)\n"
+                "More: https://www.sec.gov/os/accessing-edgar-data"
             )
         return ua

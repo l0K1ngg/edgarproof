@@ -40,3 +40,12 @@ def test_legacy_veritas_env_prefix_is_read_with_warning(monkeypatch: pytest.Monk
         settings = Settings(_env_file=None)
     assert settings.rrf_k == 7
     assert settings.chunk_size == 300  # the new prefix wins
+
+
+def test_sec_user_agent_is_required_and_placeholders_are_rejected() -> None:
+    for bad in ("", "just a name", "Your Name you@example.com", "<your name> <x@y.org>"):
+        with pytest.raises(ConfigError, match="EDGARPROOF_SEC_USER_AGENT"):
+            Settings(sec_user_agent=bad).require_sec_user_agent()
+    assert Settings(sec_user_agent="Jane Doe jane@lab.org").require_sec_user_agent() == (
+        "Jane Doe jane@lab.org"
+    )

@@ -152,7 +152,7 @@ Recorded with the same local model ([asciicast](docs/assets/ask.cast)): a numeri
 ```bash
 git clone https://github.com/OWNER/edgarproof && cd edgarproof
 uv sync                                                        # lean core, Python 3.10+ (add --all-extras for API, MCP, LanceDB)
-export EDGARPROOF_SEC_USER_AGENT="Your Name you@example.com"      # required by SEC fair-access policy
+export EDGARPROOF_SEC_USER_AGENT="<your name> <your email>"   # required by the SEC; no default
 
 uv run edgarproof ingest AAPL --years 1      # about 20 s here: 3 SEC requests + 65 MB embedding model
 uv run edgarproof search "What are Apple's main products?" -k 3

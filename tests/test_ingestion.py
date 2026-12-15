@@ -115,3 +115,22 @@ def test_reparse_removes_stale_sections(
     assert len(ingestor.store) < before
     assert not any(n.metadata["item"] == "16" for n in ingestor.store.nodes.docs.values())
     assert f"{sample_source.accession}::item-16" not in ingestor.store.docs.docs
+
+
+def test_reindexing_an_intel_style_filing_adds_the_item_8_sections(
+    ingestor: Ingestor, sample_source: FilingSource
+) -> None:
+    prose = "Business and results narrative. " * 300 + "\n"
+    body = (
+        "Report of Independent Registered Public Accounting Firm\nWe audited total assets.\n"
+        "Consolidated Balance Sheets\nTotal assets 196\n" + "Notes. " * 3000
+    )
+    index = "\nForm 10-K Cross-Reference Index\nItem 1. Business:\nPages 3-4\n"
+    old = prose + body.replace("Consolidated Balance Sheets", "Statements")  # no statements found
+    ingestor.ingest_html(f"<html><body><p>{old}</p></body></html>", sample_source)
+    assert {n.metadata["item"] for n in ingestor.store.nodes.docs.values()} == {"FULL"}
+    new = prose + body + index
+    stats = ingestor.ingest_html(f"<html><body><p>{new}</p></body></html>", sample_source)
+    ingestor.finalize()
+    items = {n.metadata["item"] for n in ingestor.store.nodes.docs.values()}
+    assert "8" in items and stats.changed_sections >= 1
