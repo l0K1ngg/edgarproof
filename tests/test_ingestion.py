@@ -6,13 +6,18 @@ from llama_index.core.schema import MetadataMode
 from veritas.errors import IndexMismatchError
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.html import html_to_text
-from veritas.ingestion.pipeline import FilingSource, Ingestor, build_section_documents
+from veritas.ingestion.pipeline import (
+    FilingSource,
+    Ingestor,
+    build_section_documents,
+    fiscal_year_focus,
+)
 from veritas.models import HashEmbedding
 
 
 def test_documents_carry_provenance(sample_html: str, sample_source: FilingSource) -> None:
     docs = build_section_documents(html_to_text(sample_html), sample_source)
-    assert len(docs) == 23
+    assert len(docs) == 24  # 23 Items + cover page
     d = next(d for d in docs if d.metadata["item"] == "1A")
     assert d.id_ == "0009999999-26-000001::item-1A"
     assert d.metadata["ticker"] == "EXRB"
@@ -28,9 +33,9 @@ def test_incremental_ingest_only_reindexes_changes(
 ) -> None:
     first = ingestor.ingest_html(sample_html, sample_source)
     ingestor.finalize()
-    assert first.changed_sections == 23
+    assert first.changed_sections == 24
     total = len(ingestor.store)
-    assert first.nodes_written == total > 23
+    assert first.nodes_written == total > 24
 
     again = ingestor.ingest_html(sample_html, sample_source)
     assert again.changed_sections == 0
@@ -66,3 +71,47 @@ def test_normalised_text_is_saved_for_audit(
     path = populated.text_path(sample_source.accession)
     assert path.exists()
     assert "Item 1A. Risk Factors" in path.read_text()
+
+
+def test_cover_page_and_full_document_fallback(sample_source: FilingSource) -> None:
+    text = "Cover page text\nItem 1. Business\n" + "We sell robots. " * 20
+    items = [d.metadata["item"] for d in build_section_documents(text, sample_source)]
+    assert items == ["COVER", "1"]
+    # Items cover < 50% of the text (e.g. Intel's cross-reference index): index everything
+    odd = "Risk Factors\n" + "Many risks. " * 200 + "\nItem 1. Business\nsee page 3"
+    (doc,) = build_section_documents(odd, sample_source)
+    assert doc.metadata["item"] == "FULL"
+    assert doc.text == odd
+
+
+@pytest.mark.parametrize(
+    ("html", "year"),
+    [
+        (
+            '<ix:nonNumeric name="dei:DocumentFiscalYearFocus" contextRef="c">2026</ix:nonNumeric>',
+            2026,
+        ),
+        (
+            "<ix:nonNumeric name='dei:DocumentFiscalYearFocus'><span>2024</span></ix:nonNumeric>",
+            2024,
+        ),
+        ("<html>no xbrl</html>", None),
+    ],
+)
+def test_fiscal_year_focus(html: str, year: int | None) -> None:
+    assert fiscal_year_focus(html) == year
+
+
+def test_reparse_removes_stale_sections(
+    ingestor: Ingestor, sample_html: str, sample_source: FilingSource
+) -> None:
+    ingestor.ingest_html(sample_html, sample_source)
+    before = len(ingestor.store)
+    # Item 16 disappears from the filing (e.g. after a parser change)
+    trimmed = sample_html.split("Item&#160;16.", maxsplit=1)[0]
+    stats = ingestor.ingest_html(trimmed, sample_source)
+    ingestor.finalize()
+    assert stats.removed_sections == 1
+    assert len(ingestor.store) < before
+    assert not any(n.metadata["item"] == "16" for n in ingestor.store.nodes.docs.values())
+    assert f"{sample_source.accession}::item-16" not in ingestor.store.docs.docs

@@ -8,6 +8,7 @@ re-embeds documents whose text or metadata changed.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,7 +20,7 @@ from llama_index.core.node_parser import SentenceSplitter
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.edgar import FilingRef
 from veritas.ingestion.html import html_to_text
-from veritas.ingestion.sections import split_10k_sections
+from veritas.ingestion.sections import Section, split_10k_sections
 
 #: Metadata shown to the embedder/LLM (a "contextual chunk header").
 CONTEXT_KEYS = ("ticker", "company", "form", "fiscal_year", "item", "item_title")
@@ -42,12 +43,19 @@ class FilingSource:
     period_of_report: str = ""
 
     @classmethod
-    def from_ref(cls, ref: FilingRef) -> FilingSource:
+    def from_ref(cls, ref: FilingRef, html: str | None = None) -> FilingSource:
+        """Build provenance from an EDGAR reference.
+
+        When the filing's inline XBRL declares dei:DocumentFiscalYearFocus, that
+        company-reported label wins over the period-end heuristic (NVIDIA calls the
+        year ending January 2026 "fiscal 2026"; other January filers do not).
+        """
+        declared = fiscal_year_focus(html) if html else None
         return cls(
             ticker=ref.ticker,
             company=ref.company,
             form=ref.form,
-            fiscal_year=ref.fiscal_year,
+            fiscal_year=declared or ref.fiscal_year,
             accession=ref.accession,
             source_url=ref.url,
             cik=ref.cik,
@@ -56,12 +64,25 @@ class FilingSource:
         )
 
 
+_FY_FOCUS = re.compile(
+    r"""name=["']dei:DocumentFiscalYearFocus["'][^>]*>\s*(?:<[^>]+>\s*)*(\d{4})""",
+    re.IGNORECASE,
+)
+
+
+def fiscal_year_focus(html: str) -> int | None:
+    """Fiscal year declared in the filing's inline XBRL cover page, if any."""
+    m = _FY_FOCUS.search(html)
+    return int(m.group(1)) if m else None
+
+
 @dataclass
 class IngestStats:
     filings: int = 0
     sections: int = 0
     changed_sections: int = 0
     nodes_written: int = 0
+    removed_sections: int = 0
     skipped: list[str] = field(default_factory=list)
 
     def merge(self, other: IngestStats) -> None:
@@ -69,14 +90,50 @@ class IngestStats:
         self.sections += other.sections
         self.changed_sections += other.changed_sections
         self.nodes_written += other.nodes_written
+        self.removed_sections += other.removed_sections
         self.skipped.extend(other.skipped)
+
+
+#: If the detected Items cover less than this share of the filing, the layout is
+#: non-standard (e.g. Intel's cross-reference index) and the whole text is indexed.
+MIN_ITEM_COVERAGE = 0.5
+
+
+def sections_with_fallback(text: str) -> list[Section]:
+    """10-K Items plus the cover page; whole document if Items are not detectable."""
+    sections = split_10k_sections(text)
+    covered = sum(s.end - s.start for s in sections)
+    if not sections or covered < MIN_ITEM_COVERAGE * len(text):
+        return [
+            Section(
+                item="FULL",
+                title="Full document (Item layout not detected)",
+                start=0,
+                end=len(text),
+                text=text,
+            )
+        ]
+    first = sections[0].start
+    cover = text[:first].rstrip()
+    if cover:
+        sections.insert(
+            0,
+            Section(
+                item="COVER",
+                title="Cover page and table of contents",
+                start=0,
+                end=len(cover),
+                text=cover,
+            ),
+        )
+    return sections
 
 
 def build_section_documents(text: str, source: FilingSource) -> list[Document]:
     """One Document per 10-K Item, with provenance metadata."""
     docs: list[Document] = []
     excluded = list(AUDIT_KEYS)
-    for sec in split_10k_sections(text):
+    for sec in sections_with_fallback(text):
         meta: dict[str, str | int] = {
             "ticker": source.ticker,
             "company": source.company,
@@ -139,6 +196,9 @@ class Ingestor:
         if not docs:
             stats.skipped.append(source.accession)
             return stats
+        stats.removed_sections = self.store.remove_stale_documents(
+            source.accession, {d.doc_id for d in docs}
+        )
         nodes = self.pipeline.run(documents=docs)
         stats.changed_sections = len({n.ref_doc_id for n in nodes})
         stats.nodes_written = self.store.upsert_nodes(nodes)

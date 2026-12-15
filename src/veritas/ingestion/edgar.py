@@ -27,6 +27,7 @@ from veritas.errors import EdgarError
 
 TICKERS_URL = "https://www.sec.gov/files/company_tickers.json"
 SUBMISSIONS_URL = "https://data.sec.gov/submissions/CIK{cik:010d}.json"
+SUBMISSIONS_PAGE_URL = "https://data.sec.gov/submissions/{name}"
 ARCHIVE_URL = "https://www.sec.gov/Archives/edgar/data/{cik}/{accession_nodash}/{document}"
 
 #: Index-like resources change daily; filings themselves are immutable.
@@ -208,32 +209,42 @@ class EdgarClient:
     def list_filings(
         self, ticker: str, forms: Iterable[str] = ("10-K",), limit: int = 1
     ) -> list[FilingRef]:
-        """Most recent filings of the given form types, newest first."""
+        """Most recent filings of the given form types, newest first.
+
+        Reads the ``recent`` block of the submissions API and, when that does not
+        go back far enough (prolific filers), the paginated history files.
+        """
         cik, company = self.lookup_cik(ticker)
         data = self._get_json(SUBMISSIONS_URL.format(cik=cik), METADATA_TTL_S)
         filings = data.get("filings")
-        recent = filings.get("recent") if isinstance(filings, dict) else None
-        if not isinstance(recent, dict):
+        if not isinstance(filings, dict) or not isinstance(filings.get("recent"), dict):
             raise EdgarError(f"No filings listed for {ticker}")
+        blocks: list[dict[str, list[str]]] = [filings["recent"]]
         wanted = set(forms)
         out: list[FilingRef] = []
-        for i, form in enumerate(recent["form"]):
-            if form not in wanted or not recent["primaryDocument"][i]:
-                continue
-            out.append(
-                FilingRef(
-                    cik=cik,
-                    ticker=ticker.upper(),
-                    company=company,
-                    form=form,
-                    accession=recent["accessionNumber"][i],
-                    filing_date=recent["filingDate"][i],
-                    report_date=recent["reportDate"][i],
-                    primary_document=recent["primaryDocument"][i],
+        pages = [f["name"] for f in filings.get("files", []) if isinstance(f, dict)]
+        while blocks:
+            block = blocks.pop(0)
+            for i, form in enumerate(block["form"]):
+                if form not in wanted or not block["primaryDocument"][i]:
+                    continue
+                out.append(
+                    FilingRef(
+                        cik=cik,
+                        ticker=ticker.upper(),
+                        company=company,
+                        form=form,
+                        accession=block["accessionNumber"][i],
+                        filing_date=block["filingDate"][i],
+                        report_date=block["reportDate"][i],
+                        primary_document=block["primaryDocument"][i],
+                    )
                 )
-            )
-            if len(out) >= limit:
-                break
+                if len(out) >= limit:
+                    return out
+            if not blocks and pages:
+                page = self._get_json(SUBMISSIONS_PAGE_URL.format(name=pages.pop(0)), None)
+                blocks.append(page)  # type: ignore[arg-type]
         return out
 
     def download(self, filing: FilingRef) -> str:

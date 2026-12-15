@@ -59,7 +59,7 @@ def test_ingest_file_then_search_json(tmp_path: Path, env: None) -> None:
     assert res.exit_code == 0 and "EXRB 10-K FY2025" in res.output
 
     res = runner.invoke(app, ["--data-dir", data, "stats"])
-    assert json.loads(res.output)["source_documents"] == 23
+    assert json.loads(res.output)["source_documents"] == 24
 
 
 def test_search_empty_index_fails_cleanly(tmp_path: Path, env: None) -> None:

@@ -90,6 +90,26 @@ class IndexStore:
         self._bm25_loaded = False
         return len(lean)
 
+    def remove_stale_documents(self, accession: str, keep: set[str]) -> int:
+        """Delete documents of a filing that a re-parse no longer produces.
+
+        The pipeline's UPSERTS strategy never deletes, so without this a parser change
+        (e.g. an Item that disappears) would leave orphaned chunks in the index.
+        """
+        stale = [
+            doc_id
+            for doc_id, doc in self.docs.docs.items()
+            if doc.metadata.get("accession") == accession and doc_id not in keep
+        ]
+        for doc_id in stale:
+            self.vectors.delete(doc_id)
+            self.nodes.delete_ref_doc(doc_id, raise_error=False)
+            self.docs.delete_document(doc_id, raise_error=False)
+        if stale:
+            self._bm25 = None
+            self._bm25_loaded = False
+        return len(stale)
+
     def rebuild_bm25(self) -> None:
         all_nodes = list(self.nodes.docs.values())
         self._bm25 = BM25Retriever.from_defaults(nodes=all_nodes) if all_nodes else None
@@ -150,6 +170,14 @@ class IndexStore:
         ids = result.ids or []
         sims = result.similarities or [0.0] * len(ids)
         return list(zip(ids, (float(s) for s in sims), strict=False))
+
+    def corpus(self) -> dict[str, list[int]]:
+        """Indexed tickers and their fiscal years (shown to the planner)."""
+        years: dict[str, set[int]] = {}
+        for node in self.nodes.docs.values():
+            m = node.metadata
+            years.setdefault(str(m.get("ticker")), set()).add(int(m.get("fiscal_year", 0)))
+        return {t: sorted(ys) for t, ys in sorted(years.items())}
 
     def stats(self) -> dict[str, Any]:
         by_filing: dict[str, int] = {}

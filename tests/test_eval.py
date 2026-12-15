@@ -1,0 +1,204 @@
+"""Offline tests for the evaluation harness (metrics, dataset checks, runners, CLI)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+from typer.testing import CliRunner
+
+from veritas.agent import AgentConfig, ResearchAgent
+from veritas.cli import app
+from veritas.eval.dataset import (
+    GoldEvidence,
+    GoldFilters,
+    GoldQuestion,
+    load_dataset,
+    save_dataset,
+    verify_dataset,
+)
+from veritas.eval.generation import evaluate_generation, generation_markdown
+from veritas.eval.metrics import Span, mean_metrics, overlaps, question_metrics
+from veritas.eval.retrieval import evaluate_retrieval, retrieval_markdown
+from veritas.ingestion.pipeline import FilingSource, Ingestor
+from veritas.models import FakeLLM, HashEmbedding
+from veritas.retrieval import HybridRetriever
+
+FIXTURE = Path(__file__).parent / "fixtures" / "sample_10k.htm"
+
+
+def test_overlap_rule() -> None:
+    gold = Span("a", 100, 200)
+    assert overlaps(Span("a", 0, 160), gold)
+    assert not overlaps(Span("a", 0, 120), gold)  # only 20 chars
+    assert not overlaps(Span("b", 0, 1000), gold)
+    assert overlaps(Span("a", 0, 105), Span("a", 100, 104))  # short gold: full cover
+
+
+def test_question_metrics() -> None:
+    gold = [Span("a", 100, 200), Span("a", 1000, 1100)]
+    ranked = [Span("a", 5000, 5600), Span("a", 90, 400), Span("a", 900, 1200)]
+    m = question_metrics(ranked, gold, n_relevant=2, k=3)
+    assert m["recall"] == 1.0
+    assert m["full_hit"] == 1.0
+    assert m["mrr"] == pytest.approx(0.5)
+    assert 0 < m["ndcg"] < 1
+    m1 = question_metrics(ranked, gold, n_relevant=2, k=2)
+    assert m1["recall"] == 0.5
+    assert m1["full_hit"] == 0.0
+    assert m1["hit"] == 1.0
+    perfect = question_metrics([Span("a", 90, 400)], [Span("a", 100, 200)], 1, 5)
+    assert perfect["ndcg"] == pytest.approx(1.0)
+    assert mean_metrics([{"x": 1.0}, {"x": 0.0}]) == {"x": 0.5}
+
+
+def _gold(populated: Ingestor, source: FilingSource) -> list[GoldQuestion]:
+    text = populated.text_path(source.accession).read_text()
+    quote = "single contract manufacturer located in Taiwan"
+    start = text.index(quote)
+    ev = GoldEvidence(
+        ticker="EXRB", fiscal_year=2025, item="1A", accession=source.accession,
+        quote=quote, char_start=start, char_end=start + len(quote),
+    )  # fmt: skip
+    return [
+        GoldQuestion(
+            id="q1",
+            type="single_hop",
+            question="Which contract manufacturer in Taiwan supplies the robot chassis?",
+            answer="A single contract manufacturer in Taiwan.",
+            evidence=[ev],
+            filters=GoldFilters(tickers=["EXRB"], fiscal_years=[2025]),
+        ),
+        GoldQuestion(
+            id="q2",
+            type="unanswerable",
+            question="What was EXRB revenue in 2031?",
+            answer="Not answerable.",
+            answerable=False,
+        ),
+    ]
+
+
+def test_dataset_roundtrip_and_verification(
+    populated: Ingestor, sample_source: FilingSource, tmp_path: Path
+) -> None:
+    qs = _gold(populated, sample_source)
+    path = tmp_path / "g.jsonl"
+    save_dataset(qs, path)
+    loaded = load_dataset(path)
+    assert loaded == qs
+    assert verify_dataset(loaded, populated.filings_dir) == []
+    bad = loaded[0].model_copy(deep=True)
+    bad.evidence[0].char_start += 1
+    assert "!= quote" in verify_dataset([bad], populated.filings_dir)[0]
+    wrong_item = loaded[0].model_copy(deep=True)
+    wrong_item.evidence[0].item = "7"
+    assert "not 7" in verify_dataset([wrong_item], populated.filings_dir)[0]
+
+
+def test_retrieval_eval_runs_all_modes(
+    populated: Ingestor, sample_source: FilingSource, embed: HashEmbedding
+) -> None:
+    qs = _gold(populated, sample_source)
+
+    def factory(mode: str) -> HybridRetriever:
+        return HybridRetriever(populated.store, embed, mode=mode, top_k=10)  # type: ignore[arg-type]
+
+    res = evaluate_retrieval(populated.store, factory, qs, ["bm25", "vector", "hybrid"], ks=[1, 5])
+    assert res["n_questions"] == 1  # unanswerable questions are excluded
+    for mode in ("bm25", "hybrid"):
+        assert res["modes"][mode]["summary"]["@5"]["hit"] == 1.0
+    assert 0.0 <= res["modes"]["vector"]["summary"]["@5"]["recall"] <= 1.0
+    md = retrieval_markdown(res, "t")
+    assert "| hybrid |" in md
+    assert "single_hop" in md
+
+
+def test_generation_eval_with_fake_llm(
+    populated: Ingestor, sample_source: FilingSource, embed: HashEmbedding
+) -> None:
+    qs = _gold(populated, sample_source)
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True}), json.dumps({"sufficient": False})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        "TASK: JUDGE": [json.dumps({"score": 1}), json.dumps({"score": 1})],
+    }
+    llm = FakeLLM(script=script)
+    agent = ResearchAgent(
+        llm, HybridRetriever(populated.store, embed, top_k=5), AgentConfig(max_attempts=0)
+    )
+    res = evaluate_generation(agent, llm, qs)
+    rows = {r["id"]: r for r in res["per_question"]}
+    assert rows["q1"]["status"] == "answered"
+    assert rows["q2"]["status"] == "abstained"
+    s = res["summary"]
+    assert s["accuracy"] == 1.0
+    assert s["correct_abstention_rate"] == 1.0
+    assert s["false_abstention_rate"] == 0.0
+    assert s["claim_support_rate"] == 1.0
+    assert "accuracy" in generation_markdown(res, "t")
+
+
+def test_cli_eval_and_ask(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    populated: Ingestor,
+    sample_source: FilingSource,
+) -> None:
+    runner = CliRunner()
+    monkeypatch.setenv("VERITAS_EMBED_PROVIDER", "hash")
+    data = str(tmp_path / "d")
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "ingest-file", str(FIXTURE), "--ticker", "EXRB",
+         "--fiscal-year", "2025", "--accession", sample_source.accession],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    ds = tmp_path / "golden.jsonl"
+    save_dataset(_gold(populated, sample_source), ds)
+
+    res = runner.invoke(app, ["--data-dir", data, "eval", "check-dataset", "--dataset", str(ds)])
+    assert res.exit_code == 0, res.output
+    assert "verified" in res.output
+
+    out = tmp_path / "results"
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "eval", "retrieval", "--dataset", str(ds), "--modes",
+         "bm25,hybrid", "--out", str(out), "--filters"],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    saved = json.loads((out / "retrieval_filtered.json").read_text())
+    assert set(saved["modes"]) == {"bm25", "hybrid"}
+    assert (out / "retrieval_filtered.md").exists()
+
+    # generation/ask need an LLM: a clean error without one
+    res = runner.invoke(app, ["--data-dir", data, "ask", "Who makes the chassis?"])
+    assert res.exit_code == 1
+    assert "No LLM configured" in res.output
+
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": False}]})],
+    }
+    monkeypatch.setattr("veritas.services.build_llm", lambda _s: FakeLLM(script=script))
+    res = runner.invoke(
+        app, ["--data-dir", data, "ask", "Who makes the chassis?", "--thread", "t9"]
+    )
+    assert res.exit_code == 0, res.output
+    assert "Human review required" in res.output
+    res = runner.invoke(
+        app, ["--data-dir", data, "resume", "t9", "--action", "edit", "--answer", "Taiwan CM."]
+    )
+    assert res.exit_code == 0, res.output
+    assert "Taiwan CM." in res.output
+    assert "reviewed" in res.output

@@ -59,6 +59,16 @@ class Settings(BaseSettings):
     retrieval_candidates: int = Field(default=30, gt=0)
     rrf_k: int = Field(default=60, gt=0)
 
+    # --- agent ------------------------------------------------------------------------
+    agent_max_attempts: int = Field(default=2, ge=0, description="Query-rewrite rounds.")
+    agent_per_query_k: int = Field(default=5, gt=0)
+    agent_max_evidence: int = Field(default=15, gt=0)
+    agent_review_policy: Literal["never", "on_failure", "always"] = "on_failure"
+
+    @property
+    def checkpoint_path(self) -> Path:
+        return self.data_dir / "checkpoints.sqlite"
+
     @property
     def index_dir(self) -> Path:
         return self.data_dir / "index"

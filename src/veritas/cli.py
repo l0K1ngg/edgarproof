@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import shutil
+import uuid
+from collections import Counter
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any
 
 import typer
 from rich.console import Console
@@ -13,12 +15,24 @@ from rich.panel import Panel
 from rich.table import Table
 
 from veritas import __version__
+from veritas.agent.checkpoint import sqlite_checkpointer
 from veritas.config import Settings
+from veritas.corpus import PRESETS
 from veritas.errors import VeritasError
+from veritas.eval.dataset import load_dataset, verify_dataset
+from veritas.eval.generation import evaluate_generation, generation_markdown
+from veritas.eval.retrieval import evaluate_retrieval, retrieval_markdown
 from veritas.ingestion.pipeline import FilingSource, IngestStats
+from veritas.models import build_llm
 from veritas.retrieval.filters import SearchFilters
-from veritas.retrieval.hybrid import RetrievalMode
-from veritas.services import make_edgar_client, make_ingestor, make_retriever, open_store
+from veritas.retrieval.hybrid import HybridRetriever, RetrievalMode
+from veritas.services import (
+    make_agent,
+    make_edgar_client,
+    make_ingestor,
+    make_retriever,
+    open_store,
+)
 
 app = typer.Typer(
     name="veritas",
@@ -59,6 +73,7 @@ def _print_stats(stats: IngestStats, chunks: int) -> None:
     table.add_row("sections found", str(stats.sections))
     table.add_row("sections new/changed", str(stats.changed_sections))
     table.add_row("chunks (re)indexed", str(stats.nodes_written))
+    table.add_row("stale sections removed", str(stats.removed_sections))
     table.add_row("chunks in index", str(chunks))
     if stats.skipped:
         table.add_row("skipped (no Items parsed)", ", ".join(stats.skipped))
@@ -73,15 +88,35 @@ def _reset(settings: Settings) -> None:
 @app.command()
 def ingest(
     ctx: typer.Context,
-    tickers: Annotated[list[str], typer.Argument(help="Tickers, e.g. AAPL MSFT.")],
+    tickers: Annotated[
+        list[str] | None, typer.Argument(help="Tickers, e.g. AAPL MSFT.", show_default=False)
+    ] = None,
+    tickers_opt: Annotated[
+        str | None, typer.Option("--tickers", help="Comma-separated tickers, e.g. AAPL,MSFT.")
+    ] = None,
+    preset: Annotated[
+        str | None, typer.Option(help=f"Built-in corpus: {', '.join(PRESETS)}.")
+    ] = None,
+    years: Annotated[
+        int, typer.Option("--years", "--limit", min=1, help="Most recent N annual filings each.")
+    ] = 1,
     form: Annotated[str, typer.Option(help="Form type.")] = "10-K",
-    limit: Annotated[int, typer.Option(min=1, help="Most recent N filings per ticker.")] = 1,
     rebuild: Annotated[bool, typer.Option(help="Delete the index first.")] = False,
 ) -> None:
     """Download filings from SEC EDGAR and index them incrementally."""
     settings = _settings(ctx)
     if form.upper() != "10-K":
         raise _fail(VeritasError("Only 10-K section parsing is supported in this release."))
+    wanted = [t.upper() for t in tickers or []]
+    if tickers_opt:
+        wanted += [t.strip().upper() for t in tickers_opt.split(",") if t.strip()]
+    if preset:
+        if preset not in PRESETS:
+            raise _fail(VeritasError(f"Unknown preset {preset!r}; choose from {list(PRESETS)}"))
+        wanted += list(PRESETS[preset])
+    wanted = list(dict.fromkeys(wanted))
+    if not wanted:
+        raise _fail(VeritasError("Give tickers as arguments, --tickers or --preset."))
     try:
         if rebuild:
             _reset(settings)
@@ -89,16 +124,27 @@ def ingest(
         ingestor = make_ingestor(settings, store)
         total = IngestStats()
         with make_edgar_client(settings) as edgar:
-            for ticker in tickers:
-                for ref in edgar.list_filings(ticker, forms=(form.upper(),), limit=limit):
-                    console.print(
-                        f"[cyan]{ref.ticker}[/] {ref.form} FY{ref.fiscal_year} "
-                        f"filed {ref.filing_date} -> {ref.url}"
-                    )
-                    html = edgar.download(ref)
-                    total.merge(ingestor.ingest_html(html, FilingSource.from_ref(ref)))
+            for ticker in wanted:
+                try:
+                    refs = edgar.list_filings(ticker, forms=(form.upper(),), limit=years)
+                    if not refs:
+                        console.print(f"[yellow]{ticker}: no {form} filings found in EDGAR[/]")
+                        total.skipped.append(ticker)
+                    for ref in refs:
+                        html = edgar.download(ref)
+                        source = FilingSource.from_ref(ref, html)
+                        stats = ingestor.ingest_html(html, source)
+                        total.merge(stats)
+                        console.print(
+                            f"[cyan]{ref.ticker}[/] {ref.form} FY{source.fiscal_year} "
+                            f"filed {ref.filing_date}: {stats.sections} Items, "
+                            f"{stats.changed_sections} new/changed"
+                        )
+                except VeritasError as exc:  # keep going; report at the end
+                    console.print(f"[yellow]{ticker}: {exc}[/]")
+                    total.skipped.append(ticker)
+                ingestor.finalize()  # persist per ticker so long runs are resumable
             console.print(f"[dim]SEC network requests: {edgar.network_requests}[/]")
-        ingestor.finalize()
     except VeritasError as exc:
         raise _fail(exc) from exc
     _print_stats(total, len(store))
@@ -206,6 +252,205 @@ def config(ctx: typer.Context) -> None:
 def version() -> None:
     """Print the Veritas version."""
     typer.echo(__version__)
+
+
+def _print_agent_result(result: dict[str, Any], thread_id: str, as_json: bool) -> None:
+    if as_json:
+        payload = {k: v for k, v in result.items() if k != "__interrupt__"}
+        if "__interrupt__" in result:
+            payload["pending_review"] = [i.value for i in result["__interrupt__"]]
+        payload["thread_id"] = thread_id
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    for line in result.get("trace", []):
+        console.print(f"[dim]- {line}[/]")
+    if "__interrupt__" in result:
+        pending = result["__interrupt__"][0].value
+        table = Table(title="Human review required", show_lines=True)
+        table.add_column("#")
+        table.add_column("claim")
+        table.add_column("verified")
+        checks = {c["claim"]: c for c in pending.get("checks", [])}
+        for i, c in enumerate(pending["claims"]):
+            chk = checks.get(i)
+            verdict = "yes" if chk and chk["supported"] else f"NO: {chk['reason'] if chk else ''}"
+            table.add_row(str(i), f"{c['text']} {c['citations']}", verdict)
+        console.print(table)
+        console.print(
+            f"Resume with: [bold]veritas resume {thread_id} --action approve|reject|edit[/]"
+        )
+        return
+    status = result.get("status", "?")
+    console.print(Panel(result.get("answer", ""), title=f"Answer ({status})", title_align="left"))
+    evidence = result.get("evidence", [])
+    cited = {cid for c in result.get("claims", []) for cid in c["citations"]}
+    for i, ev in enumerate(evidence):
+        cid = f"E{i + 1}"
+        if cid in cited:
+            console.print(
+                f"[bold]{cid}[/] {ev['ticker']} 10-K FY{ev['fiscal_year']} Item {ev['item']} "
+                f"chars {ev['char_start']}-{ev['char_end']}  {ev['source_url']}"
+            )
+    console.print(f"[dim]thread {thread_id}, LLM calls: {result.get('llm_calls', 0)}[/]")
+
+
+@app.command()
+def ask(
+    ctx: typer.Context,
+    question: Annotated[str, typer.Argument(help="Research question.")],
+    review: Annotated[
+        str | None, typer.Option(help="Human review: never | on_failure | always.")
+    ] = None,
+    rerank: Annotated[bool, typer.Option(help="Cross-encoder rerank in retrieval.")] = False,
+    thread: Annotated[str | None, typer.Option(help="Thread id (for resume).")] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Answer a question with the LangGraph agent (needs VERITAS_LLM_*)."""
+    settings = _settings(ctx)
+    if review not in (None, "never", "on_failure", "always"):
+        raise _fail(VeritasError(f"Unknown review policy {review!r}"))
+    thread_id = thread or uuid.uuid4().hex[:12]
+    try:
+        store = open_store(settings)
+        if not len(store):
+            raise VeritasError("Index is empty. Run 'veritas ingest AAPL' first.")
+        agent = make_agent(
+            settings,
+            store,
+            review_policy=review,  # type: ignore[arg-type]
+            rerank=rerank,
+            checkpointer=sqlite_checkpointer(settings.checkpoint_path),
+        )
+        result = agent.invoke(question, thread_id=thread_id)
+    except VeritasError as exc:
+        raise _fail(exc) from exc
+    _print_agent_result(result, thread_id, as_json)
+
+
+@app.command()
+def resume(
+    ctx: typer.Context,
+    thread_id: Annotated[str, typer.Argument(help="Thread id printed by 'veritas ask'.")],
+    action: Annotated[str, typer.Option(help="approve | reject | edit")] = "approve",
+    answer: Annotated[
+        str | None, typer.Option(help="Replacement answer for --action edit.")
+    ] = None,
+    as_json: Annotated[bool, typer.Option("--json")] = False,
+) -> None:
+    """Resume a run paused for human review."""
+    settings = _settings(ctx)
+    if action not in ("approve", "reject", "edit"):
+        raise _fail(VeritasError(f"Unknown action {action!r}"))
+    decision: dict[str, Any] = {"action": action}
+    if action == "edit":
+        decision["answer"] = answer or ""
+    try:
+        store = open_store(settings)
+        agent = make_agent(
+            settings, store, checkpointer=sqlite_checkpointer(settings.checkpoint_path)
+        )
+        result = agent.resume(thread_id, decision)
+    except VeritasError as exc:
+        raise _fail(exc) from exc
+    _print_agent_result(result, thread_id, as_json)
+
+
+eval_app = typer.Typer(help="Evaluation: golden set checks, retrieval and generation metrics.")
+app.add_typer(eval_app, name="eval")
+DEFAULT_DATASET = Path("eval/datasets/golden.jsonl")
+DEFAULT_RESULTS = Path("eval/results")
+ALL_MODES = ("bm25", "vector", "hybrid", "hybrid+rerank")
+
+
+@eval_app.command("check-dataset")
+def eval_check_dataset(
+    ctx: typer.Context,
+    dataset: Annotated[Path, typer.Option(help="Golden JSONL.")] = DEFAULT_DATASET,
+) -> None:
+    """Verify every gold span against the saved filing text."""
+    settings = _settings(ctx)
+    questions = load_dataset(dataset)
+    problems = verify_dataset(questions, settings.filings_dir)
+    counts = Counter(q.type for q in questions)
+    console.print(f"{len(questions)} questions: {dict(counts)}")
+    for p in problems:
+        console.print(f"[red]{p}[/]")
+    if problems:
+        raise typer.Exit(code=1)
+    console.print("[green]all evidence spans verified against filing text[/]")
+
+
+@eval_app.command("retrieval")
+def eval_retrieval(
+    ctx: typer.Context,
+    dataset: Annotated[Path, typer.Option(help="Golden JSONL.")] = DEFAULT_DATASET,
+    modes: Annotated[str, typer.Option(help="Comma-separated modes.")] = ",".join(ALL_MODES),
+    ks: Annotated[str, typer.Option(help="Cutoffs, e.g. 5,10.")] = "5,10",
+    filters: Annotated[bool, typer.Option(help="Apply gold ticker/year filters.")] = False,
+    out: Annotated[Path, typer.Option(help="Results directory.")] = DEFAULT_RESULTS,
+    name: Annotated[str | None, typer.Option(help="Result file stem.")] = None,
+) -> None:
+    """Retrieval metrics (Recall/Hit/Evidence-hit/MRR/nDCG@k) per retrieval mode."""
+    settings = _settings(ctx)
+    mode_list = [m.strip() for m in modes.split(",") if m.strip()]
+    unknown = set(mode_list) - set(ALL_MODES)
+    if unknown:
+        raise _fail(VeritasError(f"Unknown modes: {sorted(unknown)}"))
+    try:
+        store = open_store(settings)
+        questions = load_dataset(dataset)
+
+        def factory(mode: str) -> HybridRetriever:
+            base: RetrievalMode = "hybrid" if mode == "hybrid+rerank" else mode  # type: ignore[assignment]
+            return make_retriever(
+                settings, store, mode=base, top_k=10, rerank=mode == "hybrid+rerank"
+            )
+
+        results = evaluate_retrieval(
+            store,
+            factory,
+            questions,
+            mode_list,
+            ks=[int(k) for k in ks.split(",")],
+            use_filters=filters,
+        )
+    except VeritasError as exc:
+        raise _fail(exc) from exc
+    stem = name or f"retrieval_{'filtered' if filters else 'open'}"
+    results["dataset"] = str(dataset)
+    results["index"] = store.stats()["filings"]
+    title = f"Retrieval ({'filtered' if filters else 'open corpus'})"
+    md = retrieval_markdown(results, title)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{stem}.json").write_text(json.dumps(results, indent=2) + "\n")
+    (out / f"{stem}.md").write_text(md)
+    typer.echo(md)
+
+
+@eval_app.command("generation")
+def eval_generation(
+    ctx: typer.Context,
+    dataset: Annotated[Path, typer.Option(help="Golden JSONL.")] = DEFAULT_DATASET,
+    limit: Annotated[int | None, typer.Option(help="Only the first N questions.")] = None,
+    rerank: Annotated[bool, typer.Option(help="Rerank inside the agent.")] = False,
+    out: Annotated[Path, typer.Option(help="Results directory.")] = DEFAULT_RESULTS,
+    name: Annotated[str, typer.Option(help="Result file stem.")] = "generation",
+) -> None:
+    """End-to-end agent eval with an LLM judge (needs VERITAS_LLM_*)."""
+    settings = _settings(ctx)
+    try:
+        store = open_store(settings)
+        agent = make_agent(settings, store, review_policy="never", rerank=rerank)
+        questions = load_dataset(dataset)[:limit]
+        results = evaluate_generation(agent, build_llm(settings), questions)
+    except VeritasError as exc:
+        raise _fail(exc) from exc
+    results["model"] = settings.llm_model
+    md = generation_markdown(results, f"Generation ({settings.llm_model})")
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{name}.json").write_text(json.dumps(results, indent=2, default=str) + "\n")
+    (out / f"{name}.md").write_text(md)
+    typer.echo(md)
 
 
 if __name__ == "__main__":  # pragma: no cover

@@ -68,11 +68,17 @@ class HashEmbedding(BaseEmbedding):
 class FakeLLM(CustomLLM):
     """Deterministic scripted LLM for tests.
 
-    Returns ``responses`` in order (cycling); when empty, echoes a fixed prefix
-    plus the tail of the prompt so assertions stay simple.
+    Routing, in order of precedence:
+
+    * ``script``: maps a marker substring (e.g. "TASK: PLAN") to a queue of replies;
+      the first marker found in the prompt is used and its last reply repeats;
+    * ``responses``: replies in order (cycling);
+    * otherwise echoes a fixed prefix plus the tail of the prompt.
     """
 
     responses: list[str] = Field(default_factory=list)
+    script: dict[str, list[str]] = Field(default_factory=dict)
+    _script_pos: dict[str, int] = PrivateAttr(default_factory=dict)
     context_window: int = 32_768
     _calls: int = PrivateAttr(default=0)
     _prompts: list[str] = PrivateAttr(default_factory=list)
@@ -94,6 +100,12 @@ class FakeLLM(CustomLLM):
 
     def _next(self, prompt: str) -> str:
         self._prompts.append(prompt)
+        for marker, replies in self.script.items():
+            if marker in prompt and replies:
+                pos = self._script_pos.get(marker, 0)
+                self._script_pos[marker] = pos + 1
+                self._calls += 1
+                return replies[min(pos, len(replies) - 1)]
         if self.responses:
             text = self.responses[self._calls % len(self.responses)]
         else:

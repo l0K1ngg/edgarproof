@@ -1,0 +1,82 @@
+"""Graph state. Plain TypedDicts so checkpoints serialise without custom types."""
+
+from __future__ import annotations
+
+import operator
+from typing import Annotated, Any, Literal, TypedDict
+
+Status = Literal["answered", "reviewed", "abstained", "rejected"]
+
+
+class SubQuery(TypedDict):
+    query: str
+    tickers: list[str]
+    fiscal_years: list[int]
+    items: list[str]
+
+
+class Evidence(TypedDict):
+    node_id: str
+    query: str
+    score: float
+    ticker: str
+    fiscal_year: int
+    item: str
+    item_title: str
+    accession: str
+    source_url: str
+    char_start: int | None
+    char_end: int | None
+    text: str
+
+
+class Claim(TypedDict):
+    text: str
+    citations: list[str]
+
+
+class ClaimCheck(TypedDict):
+    claim: int
+    supported: bool
+    reason: str
+
+
+class RetrieveTask(TypedDict):
+    """Payload of one parallel retrieval branch (sent with Send)."""
+
+    sub_query: SubQuery
+
+
+def merge_evidence(left: list[Evidence], right: list[Evidence]) -> list[Evidence]:
+    """Append new evidence, de-duplicating by chunk id (keeps first position, best score)."""
+    out = list(left)
+    index = {e["node_id"]: i for i, e in enumerate(out)}
+    for ev in right:
+        i = index.get(ev["node_id"])
+        if i is None:
+            index[ev["node_id"]] = len(out)
+            out.append(ev)
+        elif ev["score"] > out[i]["score"]:
+            out[i] = {**out[i], "score": ev["score"]}
+    return out
+
+
+class AgentState(TypedDict, total=False):
+    question: str
+    sub_queries: list[SubQuery]
+    evidence: Annotated[list[Evidence], merge_evidence]
+    attempts: int
+    sufficient: bool
+    grade_reason: str
+    claims: list[Claim]
+    checks: list[ClaimCheck]
+    answer: str
+    status: Status
+    review: dict[str, Any]
+    llm_calls: Annotated[int, operator.add]
+    trace: Annotated[list[str], operator.add]
+
+
+def evidence_id(i: int) -> str:
+    """Stable citation id of the i-th (0-based) evidence item."""
+    return f"E{i + 1}"

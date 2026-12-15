@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import Any
+
+from langgraph.checkpoint.base import BaseCheckpointSaver
+
+from veritas.agent.graph import AgentConfig, ResearchAgent, ReviewPolicy
 from veritas.config import Settings
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.edgar import EdgarClient
 from veritas.ingestion.pipeline import Ingestor
-from veritas.models import build_embed_model
+from veritas.models import build_embed_model, build_llm
 from veritas.retrieval.hybrid import HybridRetriever, RetrievalMode
 from veritas.retrieval.rerank import CrossEncoderRerank, fastembed_scorer
 
@@ -57,3 +62,23 @@ def make_retriever(
         rrf_k=settings.rrf_k,
         reranker=reranker,
     )
+
+
+def make_agent(
+    settings: Settings,
+    store: IndexStore,
+    *,
+    review_policy: ReviewPolicy | None = None,
+    rerank: bool = False,
+    checkpointer: BaseCheckpointSaver[Any] | None = None,
+) -> ResearchAgent:
+    """Agent over the hybrid retriever; raises ConfigError when no LLM is configured."""
+    llm = build_llm(settings)
+    retriever = make_retriever(settings, store, top_k=settings.agent_per_query_k, rerank=rerank)
+    config = AgentConfig(
+        max_attempts=settings.agent_max_attempts,
+        per_query_k=settings.agent_per_query_k,
+        max_evidence=settings.agent_max_evidence,
+        review_policy=review_policy or settings.agent_review_policy,
+    )
+    return ResearchAgent(llm, retriever, config, corpus=store.corpus(), checkpointer=checkpointer)
