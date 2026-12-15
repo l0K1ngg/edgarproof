@@ -1,4 +1,4 @@
-"""Veritas: an auditable, evaluable Agentic GraphRAG research engine."""
+"""Veritas: auditable, evaluable agentic RAG over SEC filings."""
 
 from __future__ import annotations
 

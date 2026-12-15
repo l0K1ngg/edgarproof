@@ -1,7 +1,7 @@
 [project]
 name = "veritas-rag"
 version = "0.1.0.dev0"
-description = "Auditable, evaluable Agentic GraphRAG research engine over long public documents (SEC filings, arXiv)."
+description = "Auditable agentic RAG over SEC 10-K filings: claim-level verification, span-level citations, measured ablations."
 readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
@@ -35,6 +35,11 @@ dependencies = [
   "rich>=13.0",
   "langgraph>=1.0",
   "langgraph-checkpoint-sqlite>=2.0",
+  "lancedb>=0.20",
+  "fastapi>=0.135",
+  "uvicorn>=0.30",
+  "mcp>=2.0",
+  "typing-extensions>=4.7",
 ]
 
 [project.scripts]
@@ -43,6 +48,12 @@ veritas = "veritas.cli:app"
 [project.urls]
 Homepage = "https://github.com/OWNER/veritas"
 Issues = "https://github.com/OWNER/veritas/issues"
+
+[project.optional-dependencies]
+langfuse = [
+    "langchain>=1.0 ; python_full_version < '3.11'",
+    "langfuse>=3.0",
+]
 
 [dependency-groups]
 dev = [
@@ -96,6 +107,8 @@ module = [
   "llama_index.llms.openai_like.*",
   "llama_index.embeddings.fastembed.*",
   "llama_index.retrievers.bm25.*",
+  "pyarrow.*",
+  "langfuse.*",
 ]
 ignore_missing_imports = true
 

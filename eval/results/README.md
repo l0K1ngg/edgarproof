@@ -19,6 +19,9 @@ Baseline retrieval ablation on the starter golden set, recorded 2026-12-15 (Sydn
   which is the real bar for multi-hop and comparison questions.
 - **Hardware.** 8 vCPU, no GPU. Latency is per query and includes query embedding.
 
+Re-run on 2026-12-15 after moving from the JSON vector store to LanceDB (milestone 3): every quality
+metric is identical; only latencies changed (dense retrieval 193 to 21 ms per query in the open corpus).
+
 Files: `retrieval_open.{json,md}` (no metadata filters) and `retrieval_filtered.{json,md}` (the gold
 ticker and year used as filters, which simulates a perfect planner).
 

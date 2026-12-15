@@ -202,3 +202,52 @@ def test_cli_eval_and_ask(
     assert res.exit_code == 0, res.output
     assert "Taiwan CM." in res.output
     assert "reviewed" in res.output
+
+
+def test_cli_eval_generation_runs_once_an_llm_is_configured(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    populated: Ingestor,
+    sample_source: FilingSource,
+) -> None:
+    """`veritas eval generation` end to end with a scripted LLM standing in for a real one."""
+    runner = CliRunner()
+    monkeypatch.setenv("VERITAS_EMBED_PROVIDER", "hash")
+    data = str(tmp_path / "d")
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "ingest-file", str(FIXTURE), "--ticker", "EXRB",
+         "--fiscal-year", "2025", "--accession", sample_source.accession],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    ds = tmp_path / "golden.jsonl"
+    save_dataset(_gold(populated, sample_source), ds)
+
+    res = runner.invoke(app, ["--data-dir", data, "eval", "generation", "--dataset", str(ds)])
+    assert res.exit_code == 1
+    assert "No LLM configured" in res.output
+
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        "TASK: JUDGE": [json.dumps({"score": 1, "reason": "matches"})],
+    }
+    fake = FakeLLM(script=script)
+    monkeypatch.setattr("veritas.services.build_llm", lambda _s: fake)
+    monkeypatch.setattr("veritas.models.build_llm", lambda _s: fake)
+    out = tmp_path / "results"
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "eval", "generation", "--dataset", str(ds), "--out", str(out)],
+    )
+    assert res.exit_code == 0, res.output
+    saved = json.loads((out / "generation.json").read_text())
+    assert saved["summary"]["n"] == 2
+    assert saved["summary"]["mean_llm_calls"] > 0
+    assert saved["summary"]["mean_tokens"] > 0
+    assert isinstance(saved["per_question"][0]["citation_hit"], bool)
+    assert (out / "generation.md").exists()

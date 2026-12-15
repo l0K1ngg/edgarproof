@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from veritas.agent import prompts
 from veritas.agent.graph import ResearchAgent
+from veritas.agent.result import RunResult
 from veritas.agent.state import evidence_id
 from veritas.agent.structured import StructuredOutputError, complete_json
 from veritas.eval.dataset import GoldQuestion
@@ -23,12 +24,11 @@ class _Judgement(BaseModel):
     reason: str = ""
 
 
-def _cited_spans(result: dict[str, Any]) -> list[Span]:
-    evidence = result.get("evidence", [])
-    ids = {cid for c in result.get("claims", []) for cid in c["citations"]}
+def _cited_spans(result: RunResult) -> list[Span]:
+    ids = {cid for c in result.claims for cid in c["citations"]}
     spans = []
-    for i, ev in enumerate(evidence):
-        if evidence_id(i) in ids and ev["char_start"] is not None:
+    for i, ev in enumerate(result.evidence):
+        if evidence_id(i) in ids and ev["char_start"] is not None and ev["char_end"] is not None:
             spans.append(Span(ev["accession"], ev["char_start"], ev["char_end"]))
     return spans
 
@@ -43,7 +43,7 @@ def evaluate_generation(
             result = agent.invoke(q.question)
             error = ""
         except StructuredOutputError as exc:
-            result, error = {"status": "error", "answer": ""}, str(exc)
+            result, error = RunResult(status="abstained", reason="agent error"), str(exc)
         latency = time.perf_counter() - t0
         gold = [Span(e.accession, e.char_start, e.char_end) for e in q.evidence]
         cited = _cited_spans(result)
@@ -53,27 +53,29 @@ def evaluate_generation(
                 question=q.question,
                 answerable=q.answerable,
                 reference=q.answer,
-                answer=result.get("answer", ""),
+                answer=result.answer,
             )
             try:
                 judgement, _ = complete_json(judge, prompt, _Judgement)
             except StructuredOutputError as exc:
                 judgement = _Judgement(score=0, reason=f"judge error: {exc}")
-        checks = result.get("checks", [])
+        checks = result.checks
         rows.append(
             {
                 "id": q.id,
                 "type": q.type,
                 "answerable": q.answerable,
-                "status": result.get("status"),
-                "answer": result.get("answer", ""),
+                "status": "error" if error else result.status,
+                "answer": result.answer,
                 "correct": int(judgement.score == 1),
                 "judge_reason": judgement.reason,
                 "citation_hit": bool(gold and any(overlaps(c, g) for c in cited for g in gold)),
                 "claims_supported": sum(c["supported"] for c in checks),
                 "claims_checked": len(checks),
-                "attempts": result.get("attempts", 0),
-                "llm_calls": result.get("llm_calls", 0),
+                "llm_calls": result.stats.llm_calls,
+                "prompt_tokens": result.stats.prompt_tokens,
+                "completion_tokens": result.stats.completion_tokens,
+                "cost_usd": result.stats.cost_usd,
                 "latency_s": latency,
                 "error": error,
             }
@@ -106,6 +108,12 @@ def summarize_generation(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
             sum(r["claims_supported"] for r in rows) / checked if checked else None
         ),
         "mean_llm_calls": statistics.mean(r["llm_calls"] for r in rows),
+        "mean_tokens": statistics.mean(r["prompt_tokens"] + r["completion_tokens"] for r in rows),
+        "total_cost_usd": (
+            sum(r["cost_usd"] for r in rows)
+            if all(r["cost_usd"] is not None for r in rows)
+            else None
+        ),
         "latency_p50_s": lat[len(lat) // 2],
         "latency_p95_s": lat[min(len(lat) - 1, int(0.95 * len(lat)))],
         "errors": sum(bool(r["error"]) for r in rows),

@@ -12,12 +12,13 @@ from veritas.indexing.store import IndexStore
 from veritas.ingestion.edgar import EdgarClient
 from veritas.ingestion.pipeline import Ingestor
 from veritas.models import build_embed_model, build_llm
+from veritas.observability import tracing_callbacks
 from veritas.retrieval.hybrid import HybridRetriever, RetrievalMode
 from veritas.retrieval.rerank import CrossEncoderRerank, fastembed_scorer
 
 
 def open_store(settings: Settings) -> IndexStore:
-    return IndexStore(settings.index_dir, settings.embed_id)
+    return IndexStore(settings.index_dir, settings.embed_id, settings.vector_backend)
 
 
 def make_ingestor(settings: Settings, store: IndexStore) -> Ingestor:
@@ -80,5 +81,14 @@ def make_agent(
         per_query_k=settings.agent_per_query_k,
         max_evidence=settings.agent_max_evidence,
         review_policy=review_policy or settings.agent_review_policy,
+        input_cost_per_mtok=settings.llm_input_cost_per_mtok,
+        output_cost_per_mtok=settings.llm_output_cost_per_mtok,
     )
-    return ResearchAgent(llm, retriever, config, corpus=store.corpus(), checkpointer=checkpointer)
+    return ResearchAgent(
+        llm,
+        retriever,
+        config,
+        corpus=store.corpus(),
+        checkpointer=checkpointer,
+        callbacks=tracing_callbacks(settings),
+    )

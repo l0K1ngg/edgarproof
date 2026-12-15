@@ -1,0 +1,36 @@
+# docker compose up -d                      -> API on http://127.0.0.1:8000 (docs at /docs)
+# docker compose run --rm veritas ingest AAPL MSFT --years 2   -> build the index first
+# Settings come from .env (copy .env.example); data persists in the "veritas-data" volume.
+name: veritas
+
+services:
+  api:
+    build:
+      context: .
+      args:
+        VERITAS_EXTRAS: ${VERITAS_EXTRAS:-}
+    image: veritas:local
+    command: ["serve", "--host", "0.0.0.0", "--port", "8000"]
+    ports:
+      - "127.0.0.1:8000:8000"   # loopback only; set VERITAS_API_KEY before exposing it
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - veritas-data:/data
+    restart: unless-stopped
+
+  # One-off CLI container sharing the same index, e.g.
+  #   docker compose run --rm veritas ingest --preset demo --years 2
+  veritas:
+    image: veritas:local
+    profiles: ["cli"]
+    entrypoint: ["veritas"]
+    env_file:
+      - path: .env
+        required: false
+    volumes:
+      - veritas-data:/data
+
+volumes:
+  veritas-data:

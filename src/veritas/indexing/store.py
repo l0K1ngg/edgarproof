@@ -2,14 +2,13 @@
 
 Layout under ``<data_dir>/index``::
 
-    manifest.json   embedding space id + schema version (guards against mixing models)
+    manifest.json   embedding space id, vector backend, schema version
     docs.json       pipeline docstore: one content hash per source Document (dedupe)
     nodes.json      chunk docstore: text + metadata of every chunk (citations, BM25)
-    vectors.json    LlamaIndex SimpleVectorStore (embeddings + filterable metadata)
+    lancedb/        vectors + filter columns (default backend; ``vectors.json`` for "simple")
     bm25/           bm25s index, rebuilt from nodes.json after each ingest
 
-``SimpleVectorStore`` keeps milestone 1 dependency-free; the store boundary is
-where Qdrant/pgvector plug in later.
+The vector backend is pluggable (see :mod:`veritas.indexing.vectors`).
 """
 
 from __future__ import annotations
@@ -21,33 +20,37 @@ from typing import Any
 
 from llama_index.core.schema import BaseNode, TextNode
 from llama_index.core.storage.docstore import SimpleDocumentStore
-from llama_index.core.vector_stores import MetadataFilters, SimpleVectorStore, VectorStoreQuery
+from llama_index.core.vector_stores import MetadataFilters
+from llama_index.core.vector_stores.types import BasePydanticVectorStore
 from llama_index.retrievers.bm25 import BM25Retriever
 
 from veritas.errors import IndexMismatchError
+from veritas.indexing.vectors import VectorBackend, VectorBackendName, open_vector_backend
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 class IndexStore:
     """Load, mutate and persist the local index."""
 
-    def __init__(self, path: Path, embed_id: str) -> None:
+    def __init__(
+        self, path: Path, embed_id: str, vector_backend: VectorBackendName = "lancedb"
+    ) -> None:
         self.path = path
         self.embed_id = embed_id
         self._check_manifest()
         self.docs = self._load_docstore(path / "docs.json")
         self.nodes = self._load_docstore(path / "nodes.json")
-        vec_path = path / "vectors.json"
-        self.vectors = (
-            SimpleVectorStore.from_persist_path(str(vec_path))
-            if vec_path.exists()
-            else SimpleVectorStore()
-        )
+        self.backend: VectorBackend = open_vector_backend(vector_backend, path)
         self._bm25: BM25Retriever | None = None
         self._bm25_loaded = False
 
     # -- lifecycle -----------------------------------------------------------------
+    @property
+    def vectors(self) -> BasePydanticVectorStore:
+        """The LlamaIndex vector store (handed to the ingestion pipeline)."""
+        return self.backend.store
+
     @property
     def manifest_path(self) -> Path:
         return self.path / "manifest.json"
@@ -72,11 +75,15 @@ class IndexStore:
         self.path.mkdir(parents=True, exist_ok=True)
         self.docs.persist(str(self.path / "docs.json"))
         self.nodes.persist(str(self.path / "nodes.json"))
-        self.vectors.persist(str(self.path / "vectors.json"))
+        self.backend.persist()
         if self._bm25 is not None:
             self._bm25.persist(str(self.path / "bm25"), show_progress=False)
-        manifest = {"schema_version": SCHEMA_VERSION, "embed_id": self.embed_id}
-        self.manifest_path.write_text(json.dumps(manifest, indent=2))
+        manifest = {
+            "schema_version": SCHEMA_VERSION,
+            "embed_id": self.embed_id,
+            "vector_backend": self.backend.name,
+        }
+        self.manifest_path.write_text(json.dumps(manifest, indent=2) + "\n")
 
     # -- writes --------------------------------------------------------------------
     def upsert_nodes(self, nodes: Sequence[BaseNode]) -> int:
@@ -102,7 +109,7 @@ class IndexStore:
             if doc.metadata.get("accession") == accession and doc_id not in keep
         ]
         for doc_id in stale:
-            self.vectors.delete(doc_id)
+            self.backend.delete(doc_id)
             self.nodes.delete_ref_doc(doc_id, raise_error=False)
             self.docs.delete_document(doc_id, raise_error=False)
         if stale:
@@ -164,12 +171,7 @@ class IndexStore:
     def vector_search(
         self, query_embedding: list[float], k: int, filters: MetadataFilters | None = None
     ) -> list[tuple[str, float]]:
-        result = self.vectors.query(
-            VectorStoreQuery(query_embedding=query_embedding, similarity_top_k=k, filters=filters)
-        )
-        ids = result.ids or []
-        sims = result.similarities or [0.0] * len(ids)
-        return list(zip(ids, (float(s) for s in sims), strict=False))
+        return self.backend.search(query_embedding, k, filters)
 
     def corpus(self) -> dict[str, list[int]]:
         """Indexed tickers and their fiscal years (shown to the planner)."""
@@ -192,5 +194,7 @@ class IndexStore:
             "embed_id": self.embed_id,
             "source_documents": len(self.docs.docs),
             "chunks": len(self),
+            "vector_backend": self.backend.name,
+            "vectors": self.backend.count(),
             "filings": dict(sorted(by_filing.items())),
         }

@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     # --- chunking / retrieval ----------------------------------------------------
     chunk_size: int = Field(default=512, gt=32)
     chunk_overlap: int = Field(default=64, ge=0)
+    vector_backend: Literal["lancedb", "simple"] = "lancedb"
     retrieval_candidates: int = Field(default=30, gt=0)
     rrf_k: int = Field(default=60, gt=0)
 
@@ -64,6 +65,24 @@ class Settings(BaseSettings):
     agent_per_query_k: int = Field(default=5, gt=0)
     agent_max_evidence: int = Field(default=15, gt=0)
     agent_review_policy: Literal["never", "on_failure", "always"] = "on_failure"
+
+    # --- observability ----------------------------------------------------------------
+    llm_input_cost_per_mtok: float | None = Field(
+        default=None, ge=0, description="USD per 1M prompt tokens (for cost accounting)."
+    )
+    llm_output_cost_per_mtok: float | None = Field(
+        default=None, ge=0, description="USD per 1M completion tokens."
+    )
+    langfuse_enabled: bool = Field(
+        default=False, description="Send graph traces to Langfuse (needs the 'langfuse' extra)."
+    )
+
+    # --- serving ----------------------------------------------------------------------
+    api_key: SecretStr | None = Field(
+        default=None, description="If set, the HTTP API requires 'Authorization: Bearer <key>'."
+    )
+    api_cors_origins: list[str] = Field(default_factory=list)
+    api_max_question_chars: int = Field(default=2000, gt=0)
 
     @property
     def checkpoint_path(self) -> Path:

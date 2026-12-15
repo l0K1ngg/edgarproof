@@ -17,3 +17,11 @@ class EdgarError(VeritasError):
 
 class IndexMismatchError(VeritasError):
     """Raised when a persisted index was built with a different embedding model."""
+
+
+class UnknownThreadError(VeritasError):
+    """Raised when resuming or reading a run that has no saved checkpoint."""
+
+
+class RunNotPausedError(VeritasError):
+    """Raised when resuming a run that is not waiting for human review."""

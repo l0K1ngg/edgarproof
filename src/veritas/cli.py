@@ -7,7 +7,7 @@ import shutil
 import uuid
 from collections import Counter
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any
 
 import typer
 from rich.console import Console
@@ -15,28 +15,18 @@ from rich.panel import Panel
 from rich.table import Table
 
 from veritas import __version__
-from veritas.agent.checkpoint import sqlite_checkpointer
 from veritas.config import Settings
 from veritas.corpus import PRESETS
 from veritas.errors import VeritasError
-from veritas.eval.dataset import load_dataset, verify_dataset
-from veritas.eval.generation import evaluate_generation, generation_markdown
-from veritas.eval.retrieval import evaluate_retrieval, retrieval_markdown
-from veritas.ingestion.pipeline import FilingSource, IngestStats
-from veritas.models import build_llm
-from veritas.retrieval.filters import SearchFilters
-from veritas.retrieval.hybrid import HybridRetriever, RetrievalMode
-from veritas.services import (
-    make_agent,
-    make_edgar_client,
-    make_ingestor,
-    make_retriever,
-    open_store,
-)
+
+if TYPE_CHECKING:  # heavy modules are imported lazily inside commands (fast --help)
+    from veritas.agent.result import RunResult
+    from veritas.ingestion.pipeline import IngestStats
+    from veritas.retrieval.hybrid import HybridRetriever, RetrievalMode
 
 app = typer.Typer(
     name="veritas",
-    help="Auditable, evaluable Agentic GraphRAG over SEC filings.",
+    help="Auditable agentic RAG over SEC 10-K filings (verified claims, span citations).",
     no_args_is_help=True,
     add_completion=False,
 )
@@ -44,9 +34,8 @@ console = Console()
 
 
 def _settings(ctx: typer.Context) -> Settings:
-    obj = ctx.obj
-    assert isinstance(obj, Settings)
-    return obj
+    obj = ctx.find_root().obj
+    return obj if isinstance(obj, Settings) else Settings()
 
 
 @app.callback()
@@ -68,6 +57,7 @@ def _fail(exc: Exception) -> typer.Exit:
 
 
 def _print_stats(stats: IngestStats, chunks: int) -> None:
+
     table = Table(title="Ingest summary", show_header=False)
     table.add_row("filings processed", str(stats.filings))
     table.add_row("sections found", str(stats.sections))
@@ -104,6 +94,9 @@ def ingest(
     rebuild: Annotated[bool, typer.Option(help="Delete the index first.")] = False,
 ) -> None:
     """Download filings from SEC EDGAR and index them incrementally."""
+    from veritas.ingestion.pipeline import FilingSource, IngestStats
+    from veritas.services import make_edgar_client, make_ingestor, open_store
+
     settings = _settings(ctx)
     if form.upper() != "10-K":
         raise _fail(VeritasError("Only 10-K section parsing is supported in this release."))
@@ -161,6 +154,9 @@ def ingest_file(
     source_url: Annotated[str, typer.Option(help="Original URL for citations.")] = "",
 ) -> None:
     """Index a local 10-K HTML file (offline)."""
+    from veritas.ingestion.pipeline import FilingSource
+    from veritas.services import make_ingestor, open_store
+
     settings = _settings(ctx)
     source = FilingSource(
         ticker=ticker.upper(),
@@ -195,6 +191,9 @@ def search(
     as_json: Annotated[bool, typer.Option("--json", help="Machine-readable output.")] = False,
 ) -> None:
     """Hybrid search with citations."""
+    from veritas.retrieval.filters import SearchFilters
+    from veritas.services import make_retriever, open_store
+
     settings = _settings(ctx)
     if mode not in ("hybrid", "vector", "bm25"):
         raise _fail(VeritasError(f"Unknown mode {mode!r}"))
@@ -231,6 +230,8 @@ def search(
 @app.command()
 def stats(ctx: typer.Context) -> None:
     """Show what is in the local index."""
+    from veritas.services import open_store
+
     try:
         store = open_store(_settings(ctx))
     except VeritasError as exc:
@@ -254,24 +255,21 @@ def version() -> None:
     typer.echo(__version__)
 
 
-def _print_agent_result(result: dict[str, Any], thread_id: str, as_json: bool) -> None:
+def _print_agent_result(result: RunResult, as_json: bool) -> None:
     if as_json:
-        payload = {k: v for k, v in result.items() if k != "__interrupt__"}
-        if "__interrupt__" in result:
-            payload["pending_review"] = [i.value for i in result["__interrupt__"]]
-        payload["thread_id"] = thread_id
-        typer.echo(json.dumps(payload, indent=2, default=str))
+        typer.echo(result.model_dump_json(indent=2))
         return
-    for line in result.get("trace", []):
+    for line in result.trace:
         console.print(f"[dim]- {line}[/]")
-    if "__interrupt__" in result:
-        pending = result["__interrupt__"][0].value
+    thread_id = result.thread_id
+    if result.pending_review is not None:
+        pending = result.pending_review
         table = Table(title="Human review required", show_lines=True)
         table.add_column("#")
         table.add_column("claim")
         table.add_column("verified")
         checks = {c["claim"]: c for c in pending.get("checks", [])}
-        for i, c in enumerate(pending["claims"]):
+        for i, c in enumerate(pending.get("claims", [])):
             chk = checks.get(i)
             verdict = "yes" if chk and chk["supported"] else f"NO: {chk['reason'] if chk else ''}"
             table.add_row(str(i), f"{c['text']} {c['citations']}", verdict)
@@ -280,18 +278,22 @@ def _print_agent_result(result: dict[str, Any], thread_id: str, as_json: bool) -
             f"Resume with: [bold]veritas resume {thread_id} --action approve|reject|edit[/]"
         )
         return
-    status = result.get("status", "?")
-    console.print(Panel(result.get("answer", ""), title=f"Answer ({status})", title_align="left"))
-    evidence = result.get("evidence", [])
-    cited = {cid for c in result.get("claims", []) for cid in c["citations"]}
-    for i, ev in enumerate(evidence):
+    console.print(Panel(result.answer, title=f"Answer ({result.status})", title_align="left"))
+    cited = {cid for c in result.claims for cid in c["citations"]}
+    for i, ev in enumerate(result.evidence):
         cid = f"E{i + 1}"
         if cid in cited:
             console.print(
                 f"[bold]{cid}[/] {ev['ticker']} 10-K FY{ev['fiscal_year']} Item {ev['item']} "
                 f"chars {ev['char_start']}-{ev['char_end']}  {ev['source_url']}"
             )
-    console.print(f"[dim]thread {thread_id}, LLM calls: {result.get('llm_calls', 0)}[/]")
+    s = result.stats
+    cost = f", cost ${s.cost_usd:.4f}" if s.cost_usd is not None else ""
+    approx = "~" if s.tokens_estimated else ""
+    console.print(
+        f"[dim]thread {thread_id} | {s.latency_ms / 1000:.1f}s | LLM calls {s.llm_calls} | "
+        f"tokens {approx}{s.prompt_tokens}+{approx}{s.completion_tokens}{cost}[/]"
+    )
 
 
 @app.command()
@@ -306,6 +308,9 @@ def ask(
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Answer a question with the LangGraph agent (needs VERITAS_LLM_*)."""
+    from veritas.agent.checkpoint import open_checkpointer
+    from veritas.services import make_agent, open_store
+
     settings = _settings(ctx)
     if review not in (None, "never", "on_failure", "always"):
         raise _fail(VeritasError(f"Unknown review policy {review!r}"))
@@ -314,17 +319,18 @@ def ask(
         store = open_store(settings)
         if not len(store):
             raise VeritasError("Index is empty. Run 'veritas ingest AAPL' first.")
-        agent = make_agent(
-            settings,
-            store,
-            review_policy=review,  # type: ignore[arg-type]
-            rerank=rerank,
-            checkpointer=sqlite_checkpointer(settings.checkpoint_path),
-        )
-        result = agent.invoke(question, thread_id=thread_id)
+        with open_checkpointer(settings.checkpoint_path) as checkpointer:
+            agent = make_agent(
+                settings,
+                store,
+                review_policy=review,  # type: ignore[arg-type]
+                rerank=rerank,
+                checkpointer=checkpointer,
+            )
+            result = agent.invoke(question, thread_id=thread_id)
     except VeritasError as exc:
         raise _fail(exc) from exc
-    _print_agent_result(result, thread_id, as_json)
+    _print_agent_result(result, as_json)
 
 
 @app.command()
@@ -338,6 +344,9 @@ def resume(
     as_json: Annotated[bool, typer.Option("--json")] = False,
 ) -> None:
     """Resume a run paused for human review."""
+    from veritas.agent.checkpoint import open_checkpointer
+    from veritas.services import make_agent, open_store
+
     settings = _settings(ctx)
     if action not in ("approve", "reject", "edit"):
         raise _fail(VeritasError(f"Unknown action {action!r}"))
@@ -346,13 +355,44 @@ def resume(
         decision["answer"] = answer or ""
     try:
         store = open_store(settings)
-        agent = make_agent(
-            settings, store, checkpointer=sqlite_checkpointer(settings.checkpoint_path)
-        )
-        result = agent.resume(thread_id, decision)
+        with open_checkpointer(settings.checkpoint_path) as checkpointer:
+            agent = make_agent(settings, store, checkpointer=checkpointer)
+            result = agent.resume(thread_id, decision)
     except VeritasError as exc:
         raise _fail(exc) from exc
-    _print_agent_result(result, thread_id, as_json)
+    _print_agent_result(result, as_json)
+
+
+@app.command()
+def serve(
+    ctx: typer.Context,
+    host: Annotated[str, typer.Option(help="Bind address (use 0.0.0.0 in containers).")] = (
+        "127.0.0.1"
+    ),
+    port: Annotated[int, typer.Option(min=1, max=65535)] = 8000,
+) -> None:
+    """Run the HTTP API (search, ask with SSE streaming, review/resume, /docs)."""
+    import uvicorn
+
+    from veritas.api.app import create_app
+
+    settings = _settings(ctx)
+    if host not in ("127.0.0.1", "localhost") and settings.api_key is None:
+        console.print(
+            "[yellow]warning:[/] binding to a public interface without VERITAS_API_KEY; "
+            "anyone who can reach this port can spend your LLM budget."
+        )
+    uvicorn.run(create_app(settings), host=host, port=port, log_level="info")
+
+
+@app.command("mcp")
+def mcp_cmd(ctx: typer.Context) -> None:
+    """Run the MCP server over stdio (tools: list_sources, search_filings, ask, review_run)."""
+    from veritas.api.app import AppServices
+    from veritas.api.mcp_server import build_mcp_server
+
+    settings = _settings(ctx)
+    build_mcp_server(lambda: AppServices.from_settings(settings)).run("stdio")
 
 
 eval_app = typer.Typer(help="Evaluation: golden set checks, retrieval and generation metrics.")
@@ -368,6 +408,8 @@ def eval_check_dataset(
     dataset: Annotated[Path, typer.Option(help="Golden JSONL.")] = DEFAULT_DATASET,
 ) -> None:
     """Verify every gold span against the saved filing text."""
+    from veritas.eval.dataset import load_dataset, verify_dataset
+
     settings = _settings(ctx)
     questions = load_dataset(dataset)
     problems = verify_dataset(questions, settings.filings_dir)
@@ -391,6 +433,10 @@ def eval_retrieval(
     name: Annotated[str | None, typer.Option(help="Result file stem.")] = None,
 ) -> None:
     """Retrieval metrics (Recall/Hit/Evidence-hit/MRR/nDCG@k) per retrieval mode."""
+    from veritas.eval.dataset import load_dataset
+    from veritas.eval.retrieval import evaluate_retrieval, retrieval_markdown
+    from veritas.services import make_retriever, open_store
+
     settings = _settings(ctx)
     mode_list = [m.strip() for m in modes.split(",") if m.strip()]
     unknown = set(mode_list) - set(ALL_MODES)
@@ -437,6 +483,11 @@ def eval_generation(
     name: Annotated[str, typer.Option(help="Result file stem.")] = "generation",
 ) -> None:
     """End-to-end agent eval with an LLM judge (needs VERITAS_LLM_*)."""
+    from veritas.eval.dataset import load_dataset
+    from veritas.eval.generation import evaluate_generation, generation_markdown
+    from veritas.models import build_llm
+    from veritas.services import make_agent, open_store
+
     settings = _settings(ctx)
     try:
         store = open_store(settings)

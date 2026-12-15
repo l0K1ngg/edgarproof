@@ -133,7 +133,8 @@ class HybridRetriever(BaseRetriever):
         hits: list[SearchHit] = []
         for rank, cand in enumerate(candidates[:top_k], start=1):
             node = cand.node
-            assert isinstance(node, TextNode)
+            if not isinstance(node, TextNode):  # the docstore only holds TextNodes
+                continue
             nid = node.node_id
             hits.append(
                 SearchHit.from_node(

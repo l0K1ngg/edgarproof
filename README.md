@@ -2,93 +2,114 @@
 
 # Veritas
 
-**An auditable, evaluable Agentic GraphRAG research engine for long public documents.**
-
-Ask hard questions about SEC 10-K filings and get answers where every claim cites an exact
-character span in the source, checked by a verifier before you see it.
+**Auditable agentic RAG over SEC 10-K filings: every claim is verified and cites an exact character span.**
 
 [![CI](https://github.com/OWNER/veritas/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/veritas/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
+![mypy strict](https://img.shields.io/badge/mypy-strict-informational)
 ![Status](https://img.shields.io/badge/status-pre--alpha-orange)
 
-English | [简体中文](README_zh.md) *(coming soon)*
+English | [简体中文](README_zh.md)
+
+<img src="docs/assets/search-demo.svg" alt="veritas search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
+
+<sub>Real output of <code>veritas search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
 
 </div>
 
 > [!IMPORTANT]
-> **Project status: milestone 2 of 7 (pre-alpha).**
-> - ✅ Ingestion of 57 10-Ks from 19 companies, hybrid retrieval with citations, a 78-question golden
->   set with verified evidence spans, and a measured retrieval ablation (below).
-> - ✅ The LangGraph agent (plan → parallel retrieval → CRAG-style grading/rewrite → cited synthesis →
->   claim verification → human review) is implemented and **tested offline with a scripted fake LLM**.
-> - ⏳ The agent has **not yet been evaluated with a real LLM**, so there are no generation-quality numbers
->   yet. GraphRAG, API, MCP server and observability are planned. See the [roadmap](#roadmap).
+> **Status: milestone 3 of 7 (pre-alpha).**
+>
+> **Built and tested:**
+> - Ingestion of 57 10-Ks from 19 companies
+> - Hybrid retrieval with a **measured ablation**
+> - A LangGraph agent with claim verification and human review
+> - An HTTP API with SSE, an MCP server and Docker packaging
+>
+> **Not done yet:**
+> - The agent has **not been benchmarked with a real LLM**, so there are no answer-quality
+>   numbers. It is tested offline with a scripted fake LLM.
+> - GraphRAG is on the [roadmap](#roadmap), not in the code.
 
 ## Why Veritas?
 
 Most RAG demos answer questions. Few can show **where each sentence came from**, or
 **prove with numbers** that each component helps. Veritas is built around three commitments:
 
-1. **Auditable.** Every claim cites evidence ids, every piece of evidence carries its filing, Item, URL and
-   a character span into a saved, normalised copy of the filing, and a verifier node checks claim-level
-   entailment before an answer is returned.
-2. **Evaluable.** A golden set with verbatim gold spans, retrieval metrics and switchable components.
-   Every design choice gets an ablation, negative results included.
-3. **Reproducible and local-first.** Ingestion and retrieval run on a laptop CPU with no API key. Any
-   OpenAI-compatible LLM (OpenAI, DeepSeek, Qwen, vLLM, Ollama...) powers the agent.
+1. **Auditable.** The synthesizer must return atomic claims with evidence ids. A verifier
+   checks each claim against its cited passages, and unsupported claims are dropped or sent to
+   a human (`interrupt()`). Every citation is a character span into the saved filing text, so
+   it can be checked mechanically.
+2. **Evaluable.** A 78-question golden set with verbatim gold spans, span-based retrieval
+   metrics, and a switch for every component. Each design choice gets an ablation, negative
+   results included (the default reranker *hurts*; see below).
+3. **Local-first and pluggable.** Ingestion, embeddings, retrieval and the vector store run on
+   a laptop CPU with no API key. Any OpenAI-compatible LLM (OpenAI, DeepSeek, Qwen, vLLM,
+   Ollama...) powers the agent. Use it from the CLI, a REST API, or any MCP client.
 
 ## Retrieval ablation (real numbers)
 
-Corpus: 57 10-K filings (19 companies × 3 years, 13,462 chunks). Questions: the 66 answerable questions in
-[`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl), with 101 gold spans. Full setup, per-type
-breakdown and caveats are in [`eval/results/`](eval/results/README.md).
+Corpus: 57 10-K filings (19 companies × 3 years, 13,462 chunks). Questions: the 66
+answerable questions in [`eval/datasets/golden.jsonl`](eval/datasets/golden.jsonl), with 101
+gold spans. Setup, per-type breakdown and caveats are in [`eval/results/`](eval/results/README.md).
 
 | Mode | Recall@10 (open) | Evidence hit@10 (open) | MRR@10 (open) | Recall@10 (filtered) | MRR@10 (filtered) | ms/query (open) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
 | BM25 | 0.573 | 0.470 | 0.321 | 0.783 | 0.540 | 10 |
-| Dense (bge-small) | 0.679 | 0.591 | 0.403 | 0.778 | 0.554 | 193 |
-| **Hybrid (RRF)** | **0.740** | **0.652** | **0.457** | **0.831** | **0.616** | 192 |
-| Hybrid + MiniLM rerank | 0.682 | 0.591 | 0.404 | 0.811 | 0.585 | 767 |
+| Dense (bge-small) | 0.679 | 0.591 | 0.403 | 0.778 | 0.554 | 21 |
+| **Hybrid (RRF)** | **0.740** | **0.652** | **0.457** | **0.831** | **0.616** | 18 |
+| Hybrid + MiniLM rerank | 0.682 | 0.591 | 0.404 | 0.811 | 0.585 | 544 |
 
-*Open* means no metadata filters. *Filtered* applies the gold ticker and fiscal-year filters, which is what
-a perfect planner would extract. *Evidence hit* requires all gold spans of a question in the top 10.
-Takeaways: fusion beats either retriever alone; filters add +9 points of recall, the headroom the agent's
-planner targets; and the off-the-shelf MS MARCO reranker **hurts** on 10-K text, so it stays off by default.
+- **Open vs filtered.** *Open* uses no metadata filters. *Filtered* applies the gold ticker and
+  fiscal-year filters, which is what a perfect planner would extract.
+- **Evidence hit** counts a question only if *all* of its gold spans are in the top 10.
+- **Fusion helps.** Hybrid beats either retriever alone.
+- **Filters add +9 points of recall.** That is the headroom the agent's planner targets.
+- **The MS MARCO reranker hurts on 10-K text,** so it is off by default.
+- **Latency is CPU-only and includes query embedding.** The quality numbers are identical
+  before and after the switch to LanceDB ([ADR 0002](docs/adr/0002-vector-store.md)).
 
-## What works today
-
-| Area | Implemented |
-| --- | --- |
-| **EDGAR ingestion** | `veritas ingest --preset large20 --years 3` or `--tickers AAPL,MSFT`. Polite SEC fair-access client (contact User-Agent, ≤10 req/s, back-off, disk cache, paginated history). Each ticker is persisted as it finishes, so runs can be resumed |
-| **10-K parsing** | iXBRL HTML to clean text; Items 1 to 16 robust to the TOC, cross-references and running headers; cover page kept; a whole-document fallback for non-standard layouts (Intel); company-declared fiscal year read from `dei:DocumentFiscalYearFocus` |
-| **Incremental indexing** | One LlamaIndex document per Item with content-hash upserts, plus removal of stale sections when a re-parse drops them |
-| **Hybrid retrieval** | BM25 + dense (bge-small, local ONNX), weighted RRF, optional cross-encoder, filters for ticker, year, Item and form |
-| **Agent (LangGraph 1.3)** | Planner → parallel `Send` retrieval → CRAG-style grader with query rewrite and retry budget → synthesis as atomic cited claims → claim-level verifier (an invalid citation fails without an LLM call) → `interrupt()` human review (approve, reject or edit) → abstention when evidence is insufficient. SQLite checkpointer, so a paused run can be resumed from another process |
-| **Evaluation** | Golden set (single-hop, multi-hop, comparison, unanswerable) built from verbatim quotes; `veritas eval check-dataset`; `veritas eval retrieval` (Recall, Hit, Evidence-hit, MRR, nDCG @k); `veritas eval generation` (LLM judge, abstention, citation hit, claim support, latency) |
-| **Engineering** | src layout, `mypy --strict`, ruff, 70 offline tests (network blocked; fake LLM and hash embeddings), CI on Python 3.10 to 3.13, pre-commit |
-
-## Quickstart
+## Quickstart (about 5 minutes)
 
 ```bash
 git clone https://github.com/OWNER/veritas && cd veritas
-uv sync                                   # Python 3.10+
-export VERITAS_SEC_USER_AGENT="Your Name you@example.com"   # required by SEC
+uv sync                                                        # Python 3.10+, about 1 GB of wheels
+export VERITAS_SEC_USER_AGENT="Your Name you@example.com"      # required by SEC fair-access policy
 
-uv run veritas ingest AAPL MSFT --years 2                    # or: --preset large20 --years 3
-uv run veritas search "How much did cloud revenue grow and why?" -t MSFT -i 7 -k 3
+uv run veritas ingest AAPL --years 1      # about 20 s here: 3 SEC requests + 65 MB embedding model
+uv run veritas search "What are Apple's main products?" -k 3
 ```
 
-Ask the agent. This needs any OpenAI-compatible endpoint:
+No LLM key is needed for anything above. To ask the agent, point it at any
+OpenAI-compatible endpoint:
 
 ```bash
 export VERITAS_LLM_BASE_URL=https://api.deepseek.com/v1 VERITAS_LLM_MODEL=deepseek-chat VERITAS_LLM_API_KEY=sk-...
-uv run veritas ask "How did Tesla's deliveries change from 2024 to 2025?"
-# claims that fail verification pause the run for review (default --review on_failure):
+uv run veritas ask "How did Apple's net sales change, and why?"
+# a claim that fails verification pauses the run for review (default policy: on_failure)
 uv run veritas resume <thread-id> --action approve        # or reject / edit --answer "..."
 ```
 
-Reproduce the evaluation:
+### Serve it
+
+```bash
+uv run veritas serve                      # REST + SSE on http://127.0.0.1:8000 (OpenAPI docs at /docs)
+uv run veritas mcp                        # MCP over stdio for Claude Desktop, Cursor and other clients
+docker compose up -d                      # same API in a container (see docs/api.md)
+```
+
+```bash
+curl -N localhost:8000/v1/ask/stream -H 'content-type: application/json' \
+  -d '{"question": "How did Tesla deliveries change from 2024 to 2025?"}'
+# event: node {"node": "plan", ...}  event: node {"node": "retrieve", ...} ... event: result {RunResult}
+```
+
+Every `RunResult` includes `stats`: latency, LLM calls, prompt and completion tokens, optional
+USD cost and per-node timings. Langfuse tracing is optional and off by default. See
+[docs/api.md](docs/api.md) for endpoints, MCP tools and security notes.
+
+### Reproduce the evaluation
 
 ```bash
 uv run veritas ingest --preset large20 --years 3          # about 30 min on CPU the first time
@@ -113,67 +134,81 @@ flowchart TD
   VE -- all supported --> FI[finalize: answer + citations + spans]
   VE -- unsupported claims --> HR["human_review: interrupt()"]
   HR --> FI
-  subgraph LlamaIndex
-    I[EDGAR -> iXBRL text -> Item splitter -> IngestionPipeline] --> V[(vectors)]
+  subgraph DP [Data plane: LlamaIndex]
+    I[EDGAR -> iXBRL text -> Item splitter -> IngestionPipeline] --> V[(LanceDB vectors)]
     I --> B[(BM25)]
   end
   RT -.-> V
   RT -.-> B
+  CLI[CLI] --> Q
+  API[FastAPI + SSE] --> Q
+  MCP[MCP server] --> Q
 ```
 
 ```text
 src/veritas/
 ├─ config.py, corpus.py   # settings (VERITAS_* env) and corpus presets
 ├─ models.py              # OpenAI-compatible LLM, scripted FakeLLM, local/hash embeddings
-├─ ingestion/             # edgar.py, html.py, sections.py, pipeline.py
-├─ indexing/store.py      # docstore + vector store + BM25 + manifest
-├─ retrieval/             # hybrid (RRF), filters, rerank, fusion
-├─ agent/                 # LangGraph: state, prompts, graph, structured output, SQLite checkpoints
+├─ ingestion/             # edgar.py (fair-access client), html.py, sections.py, pipeline.py
+├─ indexing/              # store.py (docstore + BM25 + manifest), vectors.py (LanceDB / simple)
+├─ retrieval/             # hybrid (RRF), filters, rerank
+├─ agent/                 # LangGraph graph, typed state and RunResult, prompts, structured output
+├─ api/                   # FastAPI app (SSE), MCP server
 ├─ eval/                  # golden dataset, span metrics, retrieval and generation harness
-└─ cli.py                 # ingest, search, ask, resume, eval ...
-eval/
-├─ golden_source.py       # human-written questions + verbatim quotes
-├─ build_golden.py        # locates quotes -> datasets/golden.jsonl with char spans
-└─ results/               # ablation JSON + markdown
+├─ observability.py       # optional Langfuse hook
+└─ cli.py                 # ingest, search, ask, resume, serve, mcp, eval ...
 ```
+
+Design decisions are recorded as ADRs: [LangGraph for control, LlamaIndex for data](docs/adr/0001-langgraph-control-llamaindex-data.md)
+and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 
 ## Design notes
 
-- **Claims, not paragraphs.** The synthesizer must return atomic claims, each with evidence ids. The final
-  answer is composed only of claims the verifier accepted, so unsupported sentences cannot slip through.
+- **Claims, not paragraphs.** The final answer contains only the claims the verifier accepted.
+  A claim with a missing or invalid citation is rejected without spending an LLM call.
 - **Spans are checked, not assumed.** Gold spans and citations both index
-  `data/filings/<accession>.txt`; the dataset builder fails if any quote is missing.
-- **Abstention is a feature.** 12 trap questions (companies not in the corpus, future years, undisclosed
-  facts, false premises) measure whether the agent declines instead of guessing.
-- **Untrusted evidence.** Retrieved text is fenced in `<evidence>` tags and every prompt says to treat it
-  as data, a first step toward prompt-injection tests.
-- **Picking the right "Item 7".** Line-start headings only, titled headings preferred over running
-  headers, last candidate after the TOC, then the longest subsequence in canonical order.
+  `data/filings/<accession>.txt`. The dataset builder fails if any quote is missing.
+- **Abstention is a feature.** 12 trap questions (companies not in the corpus, future years,
+  undisclosed facts, false premises) measure whether the agent declines instead of guessing.
+- **Untrusted evidence.** Retrieved text is fenced in `<evidence>` tags and declared untrusted
+  in every prompt. Planner-supplied filters reach the vector store only through an escaping,
+  whitelisting SQL builder. See [SECURITY.md](SECURITY.md).
+- **Picking the right "Item 7".** The splitter matches line-start headings only, prefers titled
+  headings over running headers, takes the last candidate after the TOC, then the longest
+  subsequence in canonical order. It falls back to cover-page and whole-document sections for
+  odd layouts.
 
 ## Known limitations
 
-- `SimpleVectorStore` persists to JSON: the full corpus index is about 300 MB and takes seconds to load.
-  Qdrant or LanceDB is planned.
-- The golden set is a starter set from a single annotator, and its evidence skews toward Item 1 workforce
-  facts.
-- Only 10-K Items are parsed. Banks that file the annual report as exhibit 13 are not supported yet.
+- **No generation-quality numbers yet.** The harness (`veritas eval generation`) is ready and
+  needs an LLM key.
+- **The golden set is a starter set.** It comes from a single annotator, and its evidence skews
+  toward Item 1 workforce facts.
+- **10-K Items only.** Banks that file the annual report as exhibit 13 are not supported yet.
+- **The API server loads the index at startup.** Restart it after ingesting new filings.
 
 ## Roadmap
 
 - [x] **M1: Ingestion and hybrid retrieval.** EDGAR, Item parsing, incremental index, RRF, rerank, citations, CLI, CI
 - [x] **M2: Evaluation and agent core.** 57-filing corpus; 78-question golden set; retrieval ablation; LangGraph agent with CRAG retry, claim verification, HITL and SQLite checkpoints
-- [ ] **M3: Generation baseline.** Run `veritas eval generation` with real LLMs (small and large) and report accuracy, abstention, citation hit, cost and latency; tune the planner's filter extraction; a stronger reranker
-- [ ] **M4: GraphRAG.** `PropertyGraphIndex` for entities and relations, a graph retriever as an agent tool, compared against LightRAG and GraphRAG on multi-hop questions
-- [ ] **M5: Serving.** FastAPI (SSE, resume) and an MCP server (`ask`, `search`, `list_sources`), Docker Compose, a Qdrant backend
-- [ ] **M6: Observability and cost.** Langfuse/OTel traces, per-node tokens and cost, budgets
+- [x] **M3: Serving and operations.** LanceDB store (42x faster open), FastAPI with SSE, MCP server, run cost and latency accounting, optional Langfuse, Docker
+- [ ] **M4: Generation baseline.** `veritas eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency); planner filter-extraction tuning; a stronger reranker
+- [ ] **M5: GraphRAG.** `PropertyGraphIndex` for entities and relations, a graph retriever as an agent tool, compared against LightRAG and GraphRAG on multi-hop questions
+- [ ] **M6: Larger and harder eval.** Second annotator, Item 1A/7A/8 table questions, prompt-injection test set
 - [ ] **M7: Full ablation report and v0.1 release**
 
-## Development
+## Related work
 
-```bash
-make install    # uv sync + pre-commit hooks
-make check      # ruff format --check, ruff check, mypy --strict, pytest (all offline)
-```
+[run-llama/sec-insights](https://github.com/run-llama/sec-insights) (a full-stack LlamaIndex app for
+SEC filings), [microsoft/graphrag](https://github.com/microsoft/graphrag) and
+[HKUDS/LightRAG](https://github.com/HKUDS/LightRAG) are excellent and influenced this project.
+Veritas has a narrower focus: per-claim verification with mechanically checkable spans,
+abstention on unanswerable questions, and published ablations on a span-annotated golden set.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). Run `make check` to get ruff, `mypy --strict` and
+pytest, all offline.
 
 ## Data and disclaimer
 

@@ -20,7 +20,7 @@ jobs:
       - uses: astral-sh/setup-uv@v6
         with:
           enable-cache: true
-      - run: uv sync --locked --all-groups
+      - run: uv sync --locked --all-groups --all-extras
       - name: ruff format
         run: uv run ruff format --check .
       - name: ruff check
@@ -40,6 +40,37 @@ jobs:
         with:
           enable-cache: true
           python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked --all-groups
+      - run: uv sync --locked --all-groups --all-extras
       - name: pytest (offline)
-        run: uv run pytest --cov --cov-report=term-missing --cov-report=xml
+        run: uv run pytest --cov --cov-report=term-missing --cov-report=xml --cov-fail-under=85
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: build sdist + wheel
+        run: uv build
+      - name: install the wheel in a clean venv and smoke-test the CLI
+        run: |
+          uv venv /tmp/clean
+          uv pip install --python /tmp/clean dist/*.whl
+          /tmp/clean/bin/veritas --help
+          /tmp/clean/bin/veritas version
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: Dockerfile
+      - name: build image (no push)
+        run: docker build -t veritas:ci .
+      - name: smoke-test entrypoints
+        run: |
+          docker run --rm veritas:ci --help
+          docker run -d --name veritas -p 8000:8000 veritas:ci
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 2; done
+          curl -sf localhost:8000/health
+          docker rm -f veritas

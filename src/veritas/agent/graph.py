@@ -12,9 +12,11 @@ Dependencies (LLM, retriever) are injected, so tests run fully offline with Fake
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+import functools
+import time
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar, cast
 
 from langchain_core.runnables import RunnableConfig
 from langgraph.checkpoint.base import BaseCheckpointSaver
@@ -25,21 +27,27 @@ from llama_index.core.llms.llm import LLM
 from pydantic import BaseModel, Field
 
 from veritas.agent import prompts
+from veritas.agent.result import RunResult, RunStats
 from veritas.agent.state import (
     AgentState,
     Claim,
     ClaimCheck,
     Evidence,
+    NodeMetric,
     RetrieveTask,
     SubQuery,
     evidence_id,
 )
-from veritas.agent.structured import complete_json
+from veritas.agent.structured import complete_json, metered
+from veritas.errors import RunNotPausedError, UnknownThreadError
 from veritas.retrieval.filters import SearchFilters
 from veritas.retrieval.hybrid import HybridRetriever
 
 ReviewPolicy = Literal["never", "on_failure", "always"]
 ABSTAIN_TEXT = "I could not find sufficient evidence in the indexed filings to answer this."
+#: A streamed graph event: {"event": "node" | "interrupt" | "result", ...}.
+AgentEvent = dict[str, Any]
+F = TypeVar("F", bound=Callable[..., dict[str, Any]])
 
 
 # --- structured LLM outputs ---------------------------------------------------------------
@@ -97,6 +105,8 @@ class AgentConfig:
     max_evidence: int = 15
     passage_chars: int = 1500
     review_policy: ReviewPolicy = "never"
+    input_cost_per_mtok: float | None = None
+    output_cost_per_mtok: float | None = None
 
 
 def format_evidence(evidence: Sequence[Evidence], passage_chars: int) -> str:
@@ -124,11 +134,13 @@ class ResearchAgent:
         config: AgentConfig | None = None,
         corpus: dict[str, list[int]] | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
+        callbacks: Sequence[Any] = (),
     ) -> None:
         self.llm = llm
         self.retriever = retriever
         self.config = config or AgentConfig()
         self.corpus = corpus or {}
+        self.callbacks = list(callbacks)  # LangChain callback handlers, e.g. Langfuse
         self.graph: CompiledStateGraph[Any, Any, Any, Any] = self._build().compile(
             checkpointer=checkpointer
         )
@@ -136,15 +148,15 @@ class ResearchAgent:
     # --- graph ------------------------------------------------------------------------
     def _build(self) -> StateGraph[Any, Any, Any, Any]:
         g: StateGraph[Any, Any, Any, Any] = StateGraph(AgentState)
-        g.add_node("plan", self.plan)
-        g.add_node("retrieve", self.retrieve)  # type: ignore[arg-type]  # Send payload schema
-        g.add_node("grade", self.grade)
-        g.add_node("rewrite", self.rewrite)
-        g.add_node("synthesize", self.synthesize)
-        g.add_node("verify", self.verify)
-        g.add_node("human_review", self.human_review)
-        g.add_node("abstain", self.abstain)
-        g.add_node("finalize", self.finalize)
+        g.add_node("plan", self._instrument("plan", self.plan))
+        g.add_node("retrieve", self._instrument("retrieve", self.retrieve))  # type: ignore[arg-type]  # Send payload schema
+        g.add_node("grade", self._instrument("grade", self.grade))
+        g.add_node("rewrite", self._instrument("rewrite", self.rewrite))
+        g.add_node("synthesize", self._instrument("synthesize", self.synthesize))
+        g.add_node("verify", self._instrument("verify", self.verify))
+        g.add_node("human_review", self._instrument("human_review", self.human_review))
+        g.add_node("abstain", self._instrument("abstain", self.abstain))
+        g.add_node("finalize", self._instrument("finalize", self.finalize))
         g.add_edge(START, "plan")
         g.add_conditional_edges("plan", self.fan_out, ["retrieve"])
         g.add_edge("retrieve", "grade")
@@ -158,6 +170,27 @@ class ResearchAgent:
         return g
 
     # --- helpers ----------------------------------------------------------------------
+    @staticmethod
+    def _instrument(name: str, fn: F) -> F:
+        """Wrap a node to record wall time and LLM usage into ``state["metrics"]``."""
+
+        @functools.wraps(fn)
+        def node(state: Any) -> dict[str, Any]:
+            start = time.perf_counter()
+            with metered() as meter:
+                update = fn(state)
+            metric = NodeMetric(
+                node=name,
+                ms=round((time.perf_counter() - start) * 1000, 2),
+                llm_calls=meter.calls,
+                prompt_tokens=meter.prompt_tokens,
+                completion_tokens=meter.completion_tokens,
+                estimated=meter.estimated,
+            )
+            return {**update, "metrics": [metric]}
+
+        return cast(F, node)
+
     def _context(self, state: AgentState) -> list[Evidence]:
         return list(state.get("evidence", []))[: self.config.max_evidence]
 
@@ -394,15 +427,105 @@ class ResearchAgent:
         }
 
     # --- running ------------------------------------------------------------------------
-    def invoke(self, question: str, thread_id: str | None = None) -> dict[str, Any]:
-        config: RunnableConfig | None = (
-            {"configurable": {"thread_id": thread_id}} if thread_id else None
+    def _run_config(self, thread_id: str | None) -> RunnableConfig:
+        config: RunnableConfig = {"run_name": "veritas.ask", "metadata": {"thread_id": thread_id}}
+        if thread_id:
+            config["configurable"] = {"thread_id": thread_id}
+        if self.callbacks:
+            config["callbacks"] = self.callbacks
+        return config
+
+    def _events(self, payload: Any, thread_id: str | None) -> Iterator[AgentEvent]:
+        start = time.perf_counter()
+        final: dict[str, Any] = {}
+        pending: dict[str, Any] | None = None
+        for item in self.graph.stream(
+            payload, self._run_config(thread_id), stream_mode=["updates", "values"]
+        ):
+            mode, chunk = cast(tuple[str, dict[str, Any]], item)
+            if mode == "values":
+                final = chunk
+                continue
+            for node, update in chunk.items():
+                if node == "__interrupt__":
+                    pending = dict(update[0].value)
+                    yield {"event": "interrupt", "thread_id": thread_id, "pending_review": pending}
+                    continue
+                data = update or {}
+                metrics = data.get("metrics") or [{}]
+                yield {
+                    "event": "node",
+                    "node": node,
+                    "trace": data.get("trace", []),
+                    "ms": metrics[-1].get("ms"),
+                }
+        latency = (time.perf_counter() - start) * 1000
+        yield {"event": "result", "result": self._result(final, thread_id, pending, latency)}
+
+    def _result(
+        self,
+        state: dict[str, Any],
+        thread_id: str | None,
+        pending: dict[str, Any] | None,
+        latency_ms: float,
+    ) -> RunResult:
+        stats = RunStats.from_metrics(
+            state.get("metrics", []),
+            latency_ms,
+            self.config.input_cost_per_mtok,
+            self.config.output_cost_per_mtok,
         )
-        result: dict[str, Any] = self.graph.invoke({"question": question}, config)
+        status = "pending_review" if pending is not None else state.get("status", "abstained")
+        return RunResult(
+            thread_id=thread_id,
+            question=state.get("question", ""),
+            status=status,
+            answer=state.get("answer", ""),
+            claims=state.get("claims", []),
+            checks=state.get("checks", []),
+            evidence=list(state.get("evidence", []))[: self.config.max_evidence],
+            pending_review=pending,
+            reason=state.get("grade_reason", ""),
+            attempts=state.get("attempts", 0),
+            trace=state.get("trace", []),
+            stats=stats,
+        )
+
+    def stream(self, question: str, thread_id: str | None = None) -> Iterator[AgentEvent]:
+        """Run the graph, yielding node/interrupt events and finally a ``result`` event."""
+        yield from self._events({"question": question}, thread_id)
+
+    def stream_resume(self, thread_id: str, decision: dict[str, Any]) -> Iterator[AgentEvent]:
+        """Resume a paused thread; raises if it is unknown or not awaiting review."""
+        run = self.get_run(thread_id)
+        if run is None:
+            raise UnknownThreadError(f"unknown thread {thread_id!r}")
+        if run.status != "pending_review":
+            raise RunNotPausedError(f"thread {thread_id!r} is {run.status}, not paused")
+        yield from self._events(Command(resume=decision), thread_id)
+
+    @staticmethod
+    def _last(events: Iterator[AgentEvent]) -> RunResult:
+        result: RunResult | None = None
+        for event in events:
+            if event["event"] == "result":
+                result = event["result"]
+        if result is None:  # pragma: no cover - the stream always ends with a result
+            raise RuntimeError("agent stream ended without a result")
         return result
 
-    def resume(self, thread_id: str, decision: dict[str, Any]) -> dict[str, Any]:
-        result: dict[str, Any] = self.graph.invoke(
-            Command(resume=decision), {"configurable": {"thread_id": thread_id}}
-        )
-        return result
+    def invoke(self, question: str, thread_id: str | None = None) -> RunResult:
+        """Answer ``question``. With a review policy, may return ``status="pending_review"``."""
+        return self._last(self.stream(question, thread_id))
+
+    def resume(self, thread_id: str, decision: dict[str, Any]) -> RunResult:
+        """Resume a paused thread with ``{"action": "approve" | "reject" | "edit", ...}``."""
+        return self._last(self.stream_resume(thread_id, decision))
+
+    def get_run(self, thread_id: str) -> RunResult | None:
+        """Saved state of a thread (needs a checkpointer); ``None`` if unknown."""
+        snapshot = self.graph.get_state({"configurable": {"thread_id": thread_id}})
+        if not snapshot.values:
+            return None
+        pending = next((dict(i.value) for task in snapshot.tasks for i in task.interrupts), None)
+        return self._result(dict(snapshot.values), thread_id, pending, 0.0)

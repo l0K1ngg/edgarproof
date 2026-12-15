@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import socket
+from collections.abc import Iterator
 from pathlib import Path
 
 import pytest
@@ -11,6 +12,8 @@ from veritas.config import Settings
 from veritas.indexing.store import IndexStore
 from veritas.ingestion.pipeline import FilingSource, Ingestor
 from veritas.models import HashEmbedding
+
+from .helpers import close_checkpointers
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
@@ -28,6 +31,12 @@ def _isolated_env(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     for var in ("VERITAS_LLM_BASE_URL", "VERITAS_LLM_API_KEY", "VERITAS_LLM_MODEL"):
         monkeypatch.delenv(var, raising=False)
     monkeypatch.chdir(tmp_path)  # ignore any developer .env
+
+
+@pytest.fixture(autouse=True)
+def _close_checkpointers() -> Iterator[None]:
+    yield
+    close_checkpointers()
 
 
 @pytest.fixture

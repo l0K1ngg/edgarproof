@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import operator
-from typing import Annotated, Any, Literal, TypedDict
+from typing import Annotated, Any, Literal
+
+# pydantic (RunResult) needs typing_extensions.TypedDict on Python < 3.12.
+from typing_extensions import TypedDict
 
 Status = Literal["answered", "reviewed", "abstained", "rejected"]
 
@@ -41,6 +44,17 @@ class ClaimCheck(TypedDict):
     reason: str
 
 
+class NodeMetric(TypedDict):
+    """Wall time and LLM usage of one node execution (accumulated per thread)."""
+
+    node: str
+    ms: float
+    llm_calls: int
+    prompt_tokens: int
+    completion_tokens: int
+    estimated: bool
+
+
 class RetrieveTask(TypedDict):
     """Payload of one parallel retrieval branch (sent with Send)."""
 
@@ -75,6 +89,7 @@ class AgentState(TypedDict, total=False):
     review: dict[str, Any]
     llm_calls: Annotated[int, operator.add]
     trace: Annotated[list[str], operator.add]
+    metrics: Annotated[list[NodeMetric], operator.add]
 
 
 def evidence_id(i: int) -> str:
