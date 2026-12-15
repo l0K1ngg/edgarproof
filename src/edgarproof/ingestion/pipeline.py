@@ -20,7 +20,11 @@ from llama_index.core.node_parser import SentenceSplitter
 from edgarproof.indexing.store import IndexStore
 from edgarproof.ingestion.edgar import FilingRef
 from edgarproof.ingestion.html import TableMode, html_to_text
-from edgarproof.ingestion.sections import Section, split_10k_sections
+from edgarproof.ingestion.sections import (
+    Section,
+    split_10k_sections,
+    split_off_statements_without_items,
+)
 
 #: Metadata shown to the embedder/LLM (a "contextual chunk header").
 CONTEXT_KEYS = ("ticker", "company", "form", "fiscal_year", "item", "item_title")
@@ -104,6 +108,9 @@ def sections_with_fallback(text: str) -> list[Section]:
     sections = split_10k_sections(text)
     covered = sum(s.end - s.start for s in sections)
     if not sections or covered < MIN_ITEM_COVERAGE * len(text):
+        split = split_off_statements_without_items(text)
+        if split is not None:
+            return split
         return [
             Section(
                 item="FULL",

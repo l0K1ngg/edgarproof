@@ -135,3 +135,74 @@ def test_financial_statement_pages_are_labelled_item_8() -> None:
     # A full Item 8 is left alone.
     long8 = text.replace("See the index on page F-1.", "Statements. " * 400)
     assert [s.item for s in split_10k_sections(long8)] == ["7", "8", "15", "16"]
+
+
+def test_statements_printed_inside_item_7_are_labelled_item_8() -> None:
+    """PepsiCo's layout: Item 8 is a pointer and the statements sit at the end of Item 7."""
+    from edgarproof.ingestion.sections import FS_TITLE, split_10k_sections
+
+    filler = "Narrative about results and risks. " * 700 + "\n"
+    text = (
+        "Item 7. Management's Discussion and Analysis\n"
+        + filler
+        + "Consolidated Statement of Income\n58\n"  # index entry in the MD&A, skipped
+        + "Consolidated Balance Sheet\n60\nTotal Assets mentioned in a table of contents\n"
+        + filler
+        + "Consolidated Statement of Income\nNet revenue 100\n"
+        + "Consolidated Balance Sheet\nCash 10\nTotal Assets 100\n"
+        + "Notes to the statements. " * 900
+        + "\nItem 7A. Quantitative and Qualitative Disclosures About Market Risk\nSee Item 7.\n"
+        + "Item 8. Financial Statements and Supplementary Data\nSee Item 7.\n"
+        + "Item 9. Changes in and Disagreements with Accountants\nNone.\n"
+    )
+    sections = split_10k_sections(text)
+    assert [s.item for s in sections] == ["7", "8", "7A", "8", "9"]
+    head, fs = sections[0], sections[1]
+    assert fs.title == FS_TITLE
+    assert fs.text.startswith("Consolidated Statement of Income\nNet revenue 100")
+    assert "Total Assets 100" in fs.text
+    assert "Narrative about results" in head.text and "Net revenue 100" not in head.text
+    for s in sections:
+        assert text[s.start : s.end] == s.text
+
+
+def test_cross_reference_layout_still_gets_an_item_8_for_the_statements() -> None:
+    """Intel's layout: no Item headings in the body, only an index at the very end."""
+    from edgarproof.ingestion.pipeline import sections_with_fallback
+    from edgarproof.ingestion.sections import FS_TITLE
+
+    prose = "Business and results narrative. " * 1500 + "\n"
+    text = (
+        prose
+        + "Index to Financial Statements\nConsolidated Balance Sheets\n59\n"  # index entry
+        + "Report of Independent Registered Public Accounting Firm\nWe audited total assets.\n"
+        + "Consolidated Balance Sheets\n(In Millions)\nTotal assets 196\n"
+        + "Notes. " * 4000
+        + "\nSupplemental details\nForm 10-K Cross-Reference Index\nItem Number Item\n"
+        + "Part I\nItem 1. Business:\nPages 3-4\nItem 8. Financial Statements:\nPages 55-100\n"
+    )
+    sections = sections_with_fallback(text)
+    assert [s.item for s in sections] == ["FULL", "8", "FULL"]
+    assert sections[1].title == FS_TITLE
+    assert sections[1].text.startswith("Report of Independent Registered Public Accounting Firm")
+    assert "Total assets 196" in sections[1].text
+    assert "Pages 55-100" in sections[2].text
+    assert "".join(s.text for s in sections) == text
+
+
+def test_statement_search_does_not_borrow_an_auditor_report_from_another_item() -> None:
+    from edgarproof.ingestion.sections import split_10k_sections
+
+    filler = "Narrative text about the business and its results.\n" * 20
+    text = (
+        "Item 8. Financial Statements and Supplementary Data\nSee F-1.\n"
+        + "Item 9A. Controls and Procedures\n"
+        + "Report of Independent Registered Public Accounting Firm\nInternal control opinion.\n"
+        + filler
+        + "Item 15. Exhibits and Financial Statement Schedules\n"
+        + filler * 3
+        + "Consolidated Balance Sheets\nCash 10\nTotal assets 100\n"
+    )
+    sections = split_10k_sections(text)
+    fs = [s for s in sections if s.item == "8"][-1]
+    assert fs.text.startswith("Consolidated Balance Sheets")  # not the 9A report

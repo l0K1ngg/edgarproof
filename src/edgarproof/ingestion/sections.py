@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import bisect
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 
 #: Canonical 10-K Items (Regulation S-K) in filing order.
@@ -129,40 +130,113 @@ def split_10k_sections(text: str, min_chars: int = 1) -> list[Section]:
     return relocate_financial_statements(text, sections)
 
 
-def relocate_financial_statements(text: str, sections: list[Section]) -> list[Section]:
-    """Label F-pages as Item 8 when Item 8 itself is only a cross-reference.
+_INCOME_STATEMENT = re.compile(
+    r"^(?:consolidated )?statements? of "
+    r"(?:income|operations|earnings|comprehensive (?:income|loss))\b",
+    re.I | re.M,
+)
+_INCOME_LOOKBACK = 15_000
+_PAGE_NUMBER_NEXT = re.compile(r"[^\n]*\n[ \t]*\d{1,3}[ \t]*(?:\n|$)")
+_CROSS_REFERENCE_INDEX = re.compile(r"^form 10-k cross-reference index\s*$", re.I | re.M)
 
-    Many filers (Chevron, Disney, NVIDIA, Netflix, Oracle, PepsiCo in our corpus) write
+
+def _statements_start(
+    text: str,
+    begin: int,
+    end: int,
+    prefer_income: bool = False,
+    sections: Sequence[Section] = (),
+) -> int | None:
+    """Where the audited financial statements start inside text[begin:end], if they do.
+
+    A balance sheet heading counts when "total assets" follows within a few thousand
+    characters and it is not an index entry ("Balance Sheets" then a bare page number).
+    The statements open with the auditor's report when one is in reach; otherwise, with
+    prefer_income, with the income statement that precedes the balance sheet. The
+    report must be in the same Item as the balance sheet when sections are given.
+    """
+    for m in _BALANCE_SHEET.finditer(text, begin, end):
+        if "total assets" not in text[m.start() : m.start() + _BALANCE_SHEET_BODY].lower():
+            continue
+        if _PAGE_NUMBER_NEXT.match(text, m.start()):
+            continue  # an index entry ("Balance Sheets" / "65")
+        host = next((x for x in sections if x.start <= m.start() < x.end), None)
+        floor = host.start if host is not None else begin
+        lo = max(begin, floor, m.start() - _AUDITOR_LOOKBACK)
+        reports = [r.start() for r in _AUDITOR_REPORT.finditer(text, lo, m.start())]
+        if reports:
+            return reports[0]
+        if prefer_income:
+            incomes = [
+                i.start()
+                for i in _INCOME_STATEMENT.finditer(
+                    text, max(begin, m.start() - _INCOME_LOOKBACK), m.start()
+                )
+            ]
+            if incomes:
+                return incomes[0]
+        return m.start()
+    return None
+
+
+def split_off_statements_without_items(text: str) -> list[Section] | None:
+    """For filings with no usable Item headings (Intel's cross-reference layout): the
+    financial statements and notes as an Item 8 section, with the rest as "FULL" sections.
+
+    The cross-reference index sits at the end of such filings; it closes the statements.
+    Returns None when no statements are found.
+    """
+    start = _statements_start(text, 0, len(text))
+    if start is None:
+        return None
+    end = len(text)
+    tail = [m.start() for m in _CROSS_REFERENCE_INDEX.finditer(text, start)]
+    if tail and tail[-1] - start > _MIN_STATEMENTS_CHARS:
+        end = tail[-1]
+    title = "Full document (Item layout not detected)"
+    parts = [
+        ("FULL", title, 0, start),
+        ("8", FS_TITLE, start, end),
+        ("FULL", title, end, len(text)),
+    ]
+    return [Section(i, t, a, b, text[a:b]) for i, t, a, b in parts if text[a:b].strip()]
+
+
+#: A region shorter than this is not the statements and notes of a 10-K.
+_MIN_STATEMENTS_CHARS = 20_000
+
+
+def relocate_financial_statements(text: str, sections: list[Section]) -> list[Section]:
+    """Label the financial statements as Item 8 when Item 8 itself is only a cross-reference.
+
+    Many filers (Chevron, Disney, NVIDIA, Netflix, Oracle in our corpus) write
     "Item 8. ... see page F-1" and put the statements after Item 15/16, so a naive split
-    files the balance sheet under Item 15 or 16. Find the first balance sheet heading
-    after a stub Item 8, back up to the auditor's report that opens the statements, and
-    split that region off its containing section as a second Item 8 section.
+    files the balance sheet under Item 15 or 16. Others (PepsiCo) print the statements
+    inside Item 7 and leave Item 8 as a pointer. Find the statements, back up to the
+    auditor's report (or the income statement) that opens them, and split that region off
+    its containing section as a second Item 8 section.
     """
     stub = next((s for s in sections if s.item == "8"), None)
     if stub is None or stub.end - stub.start >= _ITEM8_STUB_CHARS:
         return sections
-    for m in _BALANCE_SHEET.finditer(text, stub.end):
-        host = next((s for s in sections if s.start <= m.start() < s.end), None)
-        if host is None or _ORDER.get(host.item, -1) <= _ORDER["8"]:
+    start = _statements_start(text, stub.end, len(text), sections=sections)
+    host = next((s for s in sections if s.start <= (start or -1) < s.end), None)
+    if start is None or host is None or _ORDER.get(host.item, -1) <= _ORDER["8"]:
+        # Not after the stub: look for statements printed inside Item 7 (before the stub).
+        item7 = next((s for s in sections if s.item == "7"), None)
+        if item7 is None:
+            return sections
+        start = _statements_start(text, item7.start, item7.end, prefer_income=True)
+        host = item7
+        if start is None or item7.end - start < _MIN_STATEMENTS_CHARS:
+            return sections
+    out: list[Section] = []
+    for s in sections:
+        if s is not host:
+            out.append(s)
             continue
-        if "total assets" not in text[m.start() : m.start() + _BALANCE_SHEET_BODY].lower():
-            continue  # an index entry ("Balance Sheets ... 65"), not the statement
-        reports = [
-            r.start()
-            for r in _AUDITOR_REPORT.finditer(
-                text, max(host.start, m.start() - _AUDITOR_LOOKBACK), m.start()
-            )
-        ]
-        # The statements open with the auditor's report(s); take the first one in reach.
-        start = reports[0] if reports else m.start()
-        out: list[Section] = []
-        for s in sections:
-            if s is not host:
-                out.append(s)
-                continue
-            head = text[s.start : start].rstrip()
-            if head:
-                out.append(Section(s.item, s.title, s.start, s.start + len(head), head))
-            out.append(Section("8", FS_TITLE, start, s.end, text[start : s.end]))
-        return out
-    return sections
+        head = text[s.start : start].rstrip()
+        if head:
+            out.append(Section(s.item, s.title, s.start, s.start + len(head), head))
+        out.append(Section("8", FS_TITLE, start, s.end, text[start : s.end]))
+    return out
