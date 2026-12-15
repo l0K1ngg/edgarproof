@@ -12,6 +12,10 @@
 
 English | [简体中文](README_zh.md)
 
+<img src="docs/assets/ask.gif" alt="edgarproof ask: a numeric question answered from XBRL facts, then a text question answered with span citations" width="760">
+
+<sub>Real run on a laptop-class CPU with a local 4B model, no API key: an exact number from XBRL facts, then a cited text answer.</sub>
+
 <img src="docs/assets/search-demo.svg" alt="edgarproof search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
 
 <sub>Real output of <code>edgarproof search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
@@ -36,7 +40,7 @@ English | [简体中文](README_zh.md)
 ## Why EdgarProof?
 
 Most RAG demos answer questions. Few can show **where each sentence came from**, or
-**prove with numbers** that each component helps. EdgarProof is built around three commitments:
+**prove with numbers** that each component helps. EdgarProof is built around four commitments:
 
 1. **Auditable.** The synthesizer must return atomic claims with evidence ids. A verifier
    checks each claim against its cited passages, and unsupported claims are dropped or sent to
@@ -52,6 +56,21 @@ Most RAG demos answer questions. Few can show **where each sentence came from**,
 4. **Local-first and pluggable.** Ingestion, embeddings, retrieval and the vector store run on
    a laptop CPU with no API key. Any OpenAI-compatible LLM (OpenAI, DeepSeek, Qwen, vLLM,
    Ollama...) powers the agent. Use it from the CLI, a REST API, or any MCP client.
+
+## How it compares
+
+A typical "chat with SEC filings" demo is one retriever plus one prompt. This is our
+characterisation of that pattern, not a claim about any specific project.
+
+| | Typical filings-chat demo | EdgarProof |
+| --- | --- | --- |
+| Citations | Document or page level | Character span into the saved filing, checked mechanically |
+| Wrong or invented claims | Prompt says "only use the context" | Claim-level verifier drops unsupported claims or pauses for a human |
+| Numbers | Read off text chunks (text-only recall on our numeric questions: 0.32) | XBRL facts tool with accession and URL; 9/9 vs 6/9 correct with a small local model |
+| "Not in the filings" questions | Rarely tested | 12 trap questions; 8/8 correctly declined in the local-model baseline |
+| Evidence that each part helps | None | 126-question golden set, retrieval ablations including negative results |
+| Needs a paid API | Usually | Ingestion, retrieval and a 4B local LLM run on CPU; any OpenAI-compatible endpoint works |
+| Interfaces | Notebook or one UI | CLI, REST + SSE, MCP server, Docker |
 
 ## Retrieval ablation (real numbers)
 
@@ -284,8 +303,10 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 - **Single annotator.** The prose questions come from one annotator and the 28 numeric
   questions are templated by a script (values are XBRL-exact and spans verified). No
   inter-annotator agreement yet.
-- **Section layouts.** PEP prints its financial statements inside Item 7 and INTC uses a
-  non-Item layout, so those statements are not labelled Item 8.
+- **Section layouts.** PepsiCo prints its statements inside Item 7 and Intel uses a
+  cross-reference layout. The parser now labels both as Item 8, but an index built before that
+  change still has the old labels until you re-run
+  `edgarproof ingest PEP INTC --years 3 --no-facts` (incremental, only those two companies).
 - **Facts are first-reported values.** Each XBRL fact is the value from the 10-K whose own fiscal
   year it is. If a later filing restates it (a recast segment, a changed accounting policy), the
   restated number is not used, and the evidence text the agent sees says so. Check the linked
