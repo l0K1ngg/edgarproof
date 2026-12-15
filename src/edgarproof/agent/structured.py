@@ -84,7 +84,11 @@ def extract_json(text: str) -> str:
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end < start:
         raise StructuredOutputError(f"No JSON object in model output: {text[:200]!r}")
-    return text[start : end + 1]
+    try:  # the first complete object, so a second object or trailing text is ignored
+        _, stop = json.JSONDecoder().raw_decode(text, start)
+        return text[start:stop]
+    except json.JSONDecodeError:
+        return text[start : end + 1]
 
 
 def complete_json(llm: LLM, prompt: str, schema: type[T], retries: int = 1) -> tuple[T, int]:

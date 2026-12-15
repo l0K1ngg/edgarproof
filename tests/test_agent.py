@@ -567,3 +567,35 @@ def test_comparison_plan_with_per_year_filters_retrieves_each_period(
     agent, _ = make_agent(populated, embed, {**HAPPY, "TASK: PLAN": [plan]})
     out = agent.invoke("How did supplier risk change from 2024 to 2025?")
     assert sum(t.startswith("retrieve") for t in out.trace) == 2
+
+
+def test_extract_json_takes_the_first_object_when_the_model_adds_a_second() -> None:
+    assert extract_json('{"a": 1} {"b": 2}') == '{"a": 1}'
+    assert extract_json('Sure: {"a": {"b": [1]}} done {') == '{"a": {"b": [1]}}'
+    assert extract_json('{"a": 1,}') == '{"a": 1,}'  # invalid JSON is left for the repair retry
+
+
+def test_normalize_plan_splits_comparisons_per_company_and_year_and_drops_guessed_items() -> None:
+    from edgarproof.agent.graph import normalize_plan
+    from edgarproof.agent.state import SubQuery
+
+    wide = SubQuery(
+        query="employee count", tickers=["NVDA"], fiscal_years=[2024, 2025, 2026], items=["5"]
+    )
+    facts = SubQuery(
+        query="revenue", tickers=["NVDA", "AMD"], fiscal_years=[2025, 2026], items=[],
+        tool="facts", metrics=["revenue"],
+    )  # fmt: skip
+    out = normalize_plan([wide, facts], "How did the employee count change?", max_sub=5)
+    assert [(s["tickers"], s["fiscal_years"]) for s in out[:3]] == [
+        (["NVDA"], [2024]),
+        (["NVDA"], [2025]),
+        (["NVDA"], [2026]),
+    ]
+    assert all(s["items"] == [] for s in out)
+    assert out[3]["tool"] == "facts" and out[3]["tickers"] == ["NVDA", "AMD"]  # facts stay whole
+    # an Item the question names is kept; too many combinations stay as one query
+    named = normalize_plan([wide], "What does Item 1 say about headcount?", max_sub=2)
+    assert len(named) == 1 and named[0]["items"] == ["5"]
+    two = SubQuery(query="q", tickers=["A", "B"], fiscal_years=[2024, 2025], items=[])
+    assert len(normalize_plan([two], "compare", max_sub=5)) == 4

@@ -13,6 +13,7 @@ Dependencies (LLM, retriever) are injected, so tests run fully offline with Fake
 from __future__ import annotations
 
 import functools
+import re
 import time
 from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
@@ -167,9 +168,9 @@ def select_context(evidence: Sequence[Evidence], limit: int) -> list[Evidence]:
     """
     if len(evidence) <= limit:
         return list(evidence)
-    groups: dict[str, list[Evidence]] = {}
+    groups: dict[tuple[str, str, int], list[Evidence]] = {}
     for ev in evidence:
-        groups.setdefault(ev["query"], []).append(ev)
+        groups.setdefault((ev["query"], ev["ticker"], ev["fiscal_year"]), []).append(ev)
     picked: list[Evidence] = []
     depth = 0
     while len(picked) < limit:
@@ -177,6 +178,34 @@ def select_context(evidence: Sequence[Evidence], limit: int) -> list[Evidence]:
         picked.extend(layer[: limit - len(picked)])
         depth += 1
     return picked
+
+
+_ITEM_NAMED = re.compile(r"\bitem\s*\d", re.IGNORECASE)
+
+
+def normalize_plan(subs: Sequence[SubQuery], question: str, max_sub: int) -> list[SubQuery]:
+    """Make a planner's output robust, whatever model wrote it.
+
+    * Item filters are dropped unless the question names an Item: small models guess them
+      wrong (production figures are not in Item 5) and a wrong filter hides the answer.
+    * A text sub-query that spans several companies or fiscal years is split into one
+      sub-query per company and year, so a comparison retrieves every side of it.
+    """
+    out: list[SubQuery] = []
+    keep_items = bool(_ITEM_NAMED.search(question))
+    for orig in subs:
+        sq: SubQuery = orig if keep_items else {**orig, "items": []}
+        tickers, years = sq["tickers"], sq["fiscal_years"]
+        if sq.get("tool", "text") != "text" or len(tickers) * max(len(years), 1) <= 1:
+            out.append(sq)
+            continue
+        spans: list[int | None] = list(years) if years else [None]
+        combos = [(t, [] if y is None else [y]) for t in tickers for y in spans]
+        if len(combos) > max_sub:
+            out.append(sq)
+            continue
+        out.extend({**sq, "tickers": [t], "fiscal_years": ys} for t, ys in combos)
+    return out[:max_sub]
 
 
 class ResearchAgent:
@@ -264,7 +293,11 @@ class ResearchAgent:
             question=state["question"],
         )
         plan, calls = complete_json(self.llm, prompt, _Plan)
-        subs = [s.to_state() for s in plan.sub_queries][: self.config.max_sub_queries]
+        subs = normalize_plan(
+            [s.to_state() for s in plan.sub_queries],
+            state["question"],
+            self.config.max_sub_queries,
+        )
         if not subs:
             subs = [SubQuery(query=state["question"], tickers=[], fiscal_years=[], items=[])]
         return {
