@@ -82,7 +82,17 @@ class Settings(BaseSettings):
     llm_model: str | None = None
     llm_temperature: float = Field(default=0.0, ge=0.0, le=2.0)
     llm_context_window: int = Field(default=32_768, gt=0)
-    llm_timeout_s: float = Field(default=60.0, gt=0)
+    llm_timeout_s: float = Field(
+        default=180.0,
+        gt=0,
+        description="Hard wall-clock limit for one LLM call (a local CPU model needs minutes).",
+    )
+    llm_max_retries: int = Field(
+        default=2, ge=0, description="Retries after a failed or timed-out call."
+    )
+    llm_retry_backoff_s: float = Field(
+        default=3.0, ge=0, description="First retry delay; doubles each time."
+    )
 
     # --- embeddings / reranking --------------------------------------------------
     embed_provider: Literal["fastembed", "hash"] = "fastembed"

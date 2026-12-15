@@ -612,6 +612,14 @@ def eval_generation(
     facts: Annotated[
         bool, typer.Option(help="Give the agent the XBRL facts tool (--no-facts: text only).")
     ] = True,
+    resume: Annotated[
+        bool,
+        typer.Option(help="Continue from <name>.progress.jsonl; finished questions are kept."),
+    ] = False,
+    question_timeout_s: Annotated[
+        float | None,
+        typer.Option(help="Wall-clock budget per question; an overrun becomes an error row."),
+    ] = None,
 ) -> None:
     """End-to-end agent eval with an LLM judge (needs EDGARPROOF_LLM_*)."""
     from contextlib import nullcontext
@@ -620,6 +628,7 @@ def eval_generation(
     from edgarproof.eval.generation import (
         evaluate_generation,
         generation_markdown,
+        load_progress,
         stratified_sample,
     )
     from edgarproof.models import build_llm
@@ -637,7 +646,11 @@ def eval_generation(
         questions = questions[:limit]
         out.mkdir(parents=True, exist_ok=True)
         progress = out / f"{name}.progress.jsonl"
-        progress.write_text("")
+        done = load_progress(progress) if resume else {}
+        # Rewrite the file with the kept rows so it always matches what has been finished.
+        progress.write_text("".join(json.dumps(r, default=str) + "\n" for r in done.values()))
+        if done:
+            typer.echo(f"resuming: {len(done)} of {len(questions)} questions already done")
 
         def on_row(row: dict[str, object]) -> None:
             with progress.open("a", encoding="utf-8") as fh:
@@ -647,7 +660,14 @@ def eval_generation(
             agent = make_agent(
                 settings, store, review_policy="never", rerank=rerank, facts=facts_store
             )
-            results = evaluate_generation(agent, build_llm(settings), questions, on_row=on_row)
+            results = evaluate_generation(
+                agent,
+                build_llm(settings),
+                questions,
+                on_row=on_row,
+                done=done,
+                question_timeout_s=question_timeout_s,
+            )
         progress.unlink()
     except EdgarProofError as exc:
         raise _fail(exc) from exc

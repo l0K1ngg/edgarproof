@@ -25,3 +25,7 @@ class UnknownThreadError(EdgarProofError):
 
 class RunNotPausedError(EdgarProofError):
     """Raised when resuming a run that is not waiting for human review."""
+
+
+class LLMTimeoutError(EdgarProofError):
+    """An LLM call exceeded its hard wall-clock limit on every attempt."""

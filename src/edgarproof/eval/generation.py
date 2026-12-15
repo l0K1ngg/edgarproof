@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
+import json
 import re
 import statistics
 import time
 from collections import defaultdict
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
+from pathlib import Path
 from typing import Any
 
 from llama_index.core.llms.llm import LLM
@@ -20,6 +23,7 @@ from edgarproof.agent.state import evidence_id
 from edgarproof.agent.structured import StructuredOutputError, complete_json
 from edgarproof.eval.dataset import GoldNumeric, GoldQuestion
 from edgarproof.eval.metrics import Span, overlaps
+from edgarproof.models import call_with_deadline
 
 
 class _Judgement(BaseModel):
@@ -108,12 +112,24 @@ def evaluate_generation(
     judge: LLM,
     questions: Sequence[GoldQuestion],
     on_row: Callable[[dict[str, Any]], None] | None = None,
+    done: Mapping[str, dict[str, Any]] | None = None,
+    question_timeout_s: float | None = None,
 ) -> dict[str, Any]:
+    """Run every question. "done" holds rows finished by an earlier run (resume), which
+    are kept as they are; "question_timeout_s" is a wall-clock budget per question."""
     rows: list[dict[str, Any]] = []
     for q in questions:
+        if done is not None and q.id in done:
+            rows.append(done[q.id])
+            continue
         t0 = time.perf_counter()
         try:
-            result = agent.invoke(q.question)
+            if question_timeout_s is None:
+                result = agent.invoke(q.question)
+            else:
+                result = call_with_deadline(
+                    functools.partial(agent.invoke, q.question), question_timeout_s
+                )
             error = ""
         except Exception as exc:  # one failed question must not end a long eval
             result = RunResult(status="abstained", reason="agent error")
@@ -136,6 +152,9 @@ def evaluate_generation(
                 judgement, _ = complete_json(judge, prompt, _Judgement)
             except StructuredOutputError as exc:
                 judgement = _Judgement(score=0, reason=f"judge error: {exc}")
+            except Exception as exc:  # a hung or failed judge call must not end the run either
+                error = f"judge {type(exc).__name__}: {exc}"
+                judgement = _Judgement(score=0, reason="judge error")
         checks = result.checks
         value_match = numeric_match(result.answer, q.numeric) if q.numeric else None
         row: dict[str, Any] = {
@@ -162,6 +181,22 @@ def evaluate_generation(
         if on_row is not None:
             on_row(row)
     return {"summary": summarize_generation(rows), "per_question": rows}
+
+
+def load_progress(path: Path) -> dict[str, dict[str, Any]]:
+    """Rows of an interrupted run, by question id. Rows that ended in an error are left out
+    so that a resumed run tries them again; a half-written last line is ignored."""
+    rows: dict[str, dict[str, Any]] = {}
+    if not path.exists():
+        return rows
+    for line in path.read_text(encoding="utf-8").splitlines():
+        try:
+            row = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if isinstance(row, dict) and "id" in row and not row.get("error"):
+            rows[str(row["id"])] = row
+    return rows
 
 
 def rescore_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

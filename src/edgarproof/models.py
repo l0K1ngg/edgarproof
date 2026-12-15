@@ -9,8 +9,10 @@ from __future__ import annotations
 import hashlib
 import math
 import re
-from collections.abc import Sequence
-from typing import Any
+import threading
+import time
+from collections.abc import Callable, Sequence
+from typing import Any, TypeVar
 
 from llama_index.core.base.embeddings.base import BaseEmbedding
 from llama_index.core.llms import (
@@ -24,7 +26,7 @@ from llama_index.core.llms.llm import LLM
 from pydantic import Field, PrivateAttr
 
 from edgarproof.config import Settings
-from edgarproof.errors import ConfigError
+from edgarproof.errors import ConfigError, EdgarProofError, LLMTimeoutError
 
 _TOKEN_RE = re.compile(r"[a-z0-9]+")
 
@@ -133,6 +135,90 @@ class FakeLLM(CustomLLM):
         return gen()
 
 
+_T = TypeVar("_T")
+
+
+def call_with_deadline(fn: Callable[[], _T], timeout_s: float) -> _T:
+    """Run fn in a daemon thread and give up after timeout_s seconds of wall-clock time.
+
+    An HTTP read timeout only bounds the gap between bytes, so a server that stalls
+    mid-response, or retries inside the client, could still hang a run. This bound is
+    enforced from outside the call. The abandoned thread dies with its own socket timeout
+    and never blocks interpreter exit.
+    """
+    box: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:  # handed back to the caller's thread
+            box["error"] = exc
+
+    worker = threading.Thread(target=run, daemon=True, name="llm-call")
+    worker.start()
+    worker.join(timeout_s)
+    if worker.is_alive():
+        raise TimeoutError(f"no answer within {timeout_s:g} s")
+    if "error" in box:
+        raise box["error"]
+    value: _T = box["value"]
+    return value
+
+
+def _retryable(exc: BaseException) -> bool:
+    if isinstance(exc, EdgarProofError):
+        return False
+    status = getattr(exc, "status_code", None)
+    return not (isinstance(status, int) and 400 <= status < 500 and status not in (408, 429))
+
+
+class GuardedLLM(CustomLLM):
+    """Wraps an LLM so that every completion has a hard timeout and bounded retries."""
+
+    inner: Any
+    timeout_s: float = 180.0
+    max_retries: int = 2
+    backoff_s: float = 3.0
+    _sleep: Callable[[float], None] = PrivateAttr(default=time.sleep)
+
+    @classmethod
+    def class_name(cls) -> str:
+        return "GuardedLLM"
+
+    @property
+    def metadata(self) -> LLMMetadata:
+        meta: LLMMetadata = self.inner.metadata
+        return meta
+
+    @llm_completion_callback()
+    def complete(self, prompt: str, formatted: bool = False, **kwargs: Any) -> CompletionResponse:
+        last: BaseException | None = None
+        for attempt in range(self.max_retries + 1):
+            try:
+                response: CompletionResponse = call_with_deadline(
+                    lambda: self.inner.complete(prompt, formatted=formatted, **kwargs),
+                    self.timeout_s,
+                )
+                return response
+            except Exception as exc:
+                last = exc
+                if not _retryable(exc) or attempt == self.max_retries:
+                    break
+                self._sleep(self.backoff_s * 2**attempt)
+        if isinstance(last, TimeoutError):
+            raise LLMTimeoutError(
+                f"LLM call timed out: {self.max_retries + 1} attempt(s) of {self.timeout_s:g} s"
+            ) from last
+        assert last is not None
+        raise last
+
+    @llm_completion_callback()
+    def stream_complete(
+        self, prompt: str, formatted: bool = False, **kwargs: Any
+    ) -> CompletionResponseGen:
+        yield from self.inner.stream_complete(prompt, formatted=formatted, **kwargs)
+
+
 def build_llm(settings: Settings) -> LLM:
     """Build the configured LLM.
 
@@ -156,10 +242,16 @@ def build_llm(settings: Settings) -> LLM:
         temperature=settings.llm_temperature,
         context_window=settings.llm_context_window,
         timeout=settings.llm_timeout_s,
+        max_retries=0,  # retries are GuardedLLM's job, so the total time stays bounded
         is_chat_model=True,
         is_function_calling_model=True,
     )
-    return llm
+    return GuardedLLM(
+        inner=llm,
+        timeout_s=settings.llm_timeout_s,
+        max_retries=settings.llm_max_retries,
+        backoff_s=settings.llm_retry_backoff_s,
+    )
 
 
 def build_embed_model(settings: Settings) -> BaseEmbedding:

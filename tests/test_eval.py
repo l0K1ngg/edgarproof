@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
+from typing import Any, cast
 
 import pytest
 from typer.testing import CliRunner
@@ -355,3 +357,103 @@ def test_rescore_fixes_legacy_judged_abstentions_and_citation_skips_fact_answers
     s = summarize_generation(fixed)
     assert s["accuracy"] == 0.75
     assert s["citation_hit_rate"] == 1.0  # the fact-grounded answer is excluded
+
+
+class _SlowAgent:
+    """Hangs on one question and answers the rest, like a stalled LLM server."""
+
+    def __init__(self, hang_on: str | None = None) -> None:
+        self.hang_on = hang_on
+        self.asked: list[str] = []
+
+    def invoke(self, question: str) -> Any:
+        from edgarproof.agent.result import RunResult
+
+        self.asked.append(question)
+        if question == self.hang_on:
+            time.sleep(5)
+        return RunResult(status="abstained", reason="stub", answer="I could not find it.")
+
+
+def test_question_timeout_becomes_an_error_row_and_the_run_continues(
+    populated: Ingestor, sample_source: FilingSource
+) -> None:
+    qs = _gold(populated, sample_source)
+    agent = cast(ResearchAgent, _SlowAgent(hang_on=qs[0].question))
+    judge = FakeLLM(script={"TASK: JUDGE": [json.dumps({"score": 1})]})
+    start = time.perf_counter()
+    res = evaluate_generation(agent, judge, qs, question_timeout_s=0.2)
+    assert time.perf_counter() - start < 3
+    first, second = res["per_question"]
+    assert first["status"] == "error" and first["error"].startswith("TimeoutError")
+    assert first["correct"] == 0
+    assert second["error"] == "" and res["summary"]["errors"] == 1
+
+
+def test_resume_keeps_finished_rows_and_retries_errors(
+    populated: Ingestor, sample_source: FilingSource, tmp_path: Path
+) -> None:
+    from edgarproof.eval.generation import load_progress
+
+    qs = _gold(populated, sample_source)
+    judge = FakeLLM(script={"TASK: JUDGE": [json.dumps({"score": 1})]})
+    first = evaluate_generation(cast(ResearchAgent, _SlowAgent()), judge, qs[:1])["per_question"][0]
+    failed = {**first, "id": qs[1].id, "error": "TimeoutError: x", "status": "error"}
+    path = tmp_path / "g.progress.jsonl"
+    path.write_text(json.dumps(first) + "\n" + json.dumps(failed) + "\n" + '{"id": "half')
+    done = load_progress(path)
+    assert list(done) == [qs[0].id]  # the error row and the torn last line are not kept
+    agent = _SlowAgent()
+    res = evaluate_generation(cast(ResearchAgent, agent), judge, qs, done=done)
+    assert agent.asked == [qs[1].question]  # only the unfinished question ran
+    assert [r["id"] for r in res["per_question"]] == [q.id for q in qs]
+    assert res["per_question"][0] is done[qs[0].id]
+    assert res["summary"]["n"] == len(qs)
+
+
+def test_cli_generation_resume_continues_an_interrupted_run(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    populated: Ingestor,
+    sample_source: FilingSource,
+) -> None:
+    runner = CliRunner()
+    monkeypatch.setenv("EDGARPROOF_EMBED_PROVIDER", "hash")
+    data = str(tmp_path / "d")
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "ingest-file", str(FIXTURE), "--ticker", "EXRB",
+         "--fiscal-year", "2025", "--accession", sample_source.accession],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    ds = tmp_path / "golden.jsonl"
+    qs = _gold(populated, sample_source)
+    save_dataset(qs, ds)
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        "TASK: JUDGE": [json.dumps({"score": 1, "reason": "matches"})],
+    }
+    fake = FakeLLM(script=script)
+    monkeypatch.setattr("edgarproof.services.build_llm", lambda _s: fake)
+    monkeypatch.setattr("edgarproof.models.build_llm", lambda _s: fake)
+    out = tmp_path / "results"
+    args = ["--data-dir", data, "eval", "generation", "--dataset", str(ds), "--out", str(out)]
+    assert runner.invoke(app, args).exit_code == 0
+    full = json.loads((out / "generation.json").read_text())
+    kept = full["per_question"][0]
+    # simulate a run that died after question 1, mid-write of question 2
+    (out / "generation.progress.jsonl").write_text(json.dumps(kept) + "\n" + '{"id": "q')
+    before = sum("TASK: PLAN" in p for p in fake.prompts)
+    res = runner.invoke(app, [*args, "--resume"])
+    assert res.exit_code == 0, res.output
+    assert "resuming: 1 of 2" in res.output
+    assert sum("TASK: PLAN" in p for p in fake.prompts) - before == 1  # only question 2 re-ran
+    resumed = json.loads((out / "generation.json").read_text())
+    assert resumed["per_question"][0] == kept
+    assert resumed["summary"]["n"] == 2
+    assert not (out / "generation.progress.jsonl").exists()
