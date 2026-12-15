@@ -164,3 +164,41 @@ Raw outputs: [`eval/results/generation_local.json`](generation_local.json) and
 Recorded with the same local model ([asciicast](../../docs/assets/ask.cast)): a numeric question answered from XBRL facts in about 29 s, then a text question answered from retrieved spans in about 73 s.
 
 <img src="../../docs/assets/ask.gif" alt="edgarproof ask: a numeric question answered from XBRL facts, then a text question answered with span citations" width="760">
+
+
+## Running long evals without babysitting them
+
+A generation run on a small CPU model takes hours, so it has to survive stalls and restarts.
+
+- **Hard per-call timeout.** Every LLM call runs under a wall-clock deadline (`EDGARPROOF_LLM_TIMEOUT_S`,
+  default 180 s). The HTTP client's own timeout only bounds the gap between bytes, and the OpenAI client
+  retried 3 times on its own, so one hung request could take 4 x the timeout. Client-side retries are
+  now off. The guard retries a failed or timed-out call up to `EDGARPROOF_LLM_MAX_RETRIES` times (default 2)
+  with a doubling backoff (`EDGARPROOF_LLM_RETRY_BACKOFF_S`, default 3 s), then raises `LLMTimeoutError`.
+- **Errors do not end a run.** A question whose agent or judge call fails, or that exceeds the optional
+  wall-clock budget (`--question-timeout-s`), becomes a row with `status: error` and an `error` message.
+- **Resume.** Rows are appended to `<name>.progress.jsonl` as they finish.
+  `edgarproof eval generation ... --name X --resume` keeps the finished rows, re-runs only the missing
+  and error rows, and builds the final JSON from all of them. A half-written last line is ignored.
+- **Watchdog.** `scripts/watch_eval.sh` checks every minute that the eval is alive, that the progress file
+  changed within `STALL_MIN` minutes (default 15) and that llama-server answers `/health`. If not, it
+  restarts llama-server and relaunches the eval with `--resume`. A clock jump (the box was paused) resets the
+  stall timer instead of counting as a stall.
+
+  ```bash
+  source /workspace/llm/env.sh        # EDGARPROOF_LLM_* for the local server
+  NAME=generation_local_v2 EVAL_ARGS="--sample 40" nohup scripts/watch_eval.sh &
+  DRY_RUN=1 ONCE=1 NAME=generation_local_v2 scripts/watch_eval.sh   # check what it would do
+  ```
+
+### Why the local runs are slow
+
+Measured from llama-server's log for Qwen3-4B Q4_K_M on 8 vCPUs: prompt processing about 130 tokens/s
+and generation about 10.6 tokens/s on average (13 to 15 when the CPU is not throttled). A question makes
+4 to 5 LLM calls with about 8,000 prompt tokens in total and 500 to 900 generated tokens, which is
+roughly 60 s of prefill plus 50 to 90 s of decoding, so 2 to 3 minutes per question (comparison and
+unanswerable questions are the slowest). llama-server uses about 670% of the 800% available and no other
+process competes for the CPU. The multi-hour gaps in the server log are the box being paused between
+sessions, not slow inference: inside one request the log's wall clock jumps by 108 minutes while the
+server's own timing for that request is 38 s. A paused box looks like a stall to a naive watchdog, which
+is why the watchdog resets its timer on a clock jump.
