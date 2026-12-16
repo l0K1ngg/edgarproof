@@ -1,7 +1,7 @@
 # Launch posts (drafts)
 
-Replace OWNER with the GitHub username, and refill the numbers marked [V2] once the second generation run
-finishes (eval/results/generation_local_v2.json). Post only after the repository is public, CI is green
+Replace OWNER with the GitHub username. The [V2] numbers are filled in from the manual audit of the second
+generation run (eval/results/generation_local_v2_audit.jsonl); the local judge's own scores are higher and are shown as such. Post only after the repository is public, CI is green
 and a v0.1.0 tag exists. Do not ask for upvotes or stars anywhere.
 
 ## Show HN
@@ -27,7 +27,7 @@ reaches only 0.32 recall on numeric questions, which is why the XBRL tool exists
 
 Generation results so far are from a small local model only (Qwen3-4B Q4_K_M, CPU, 50 sampled questions, judged
 by the same model): numeric 9/9, trap questions 8/8 declined, but comparison questions 2/8 and 38% false
-abstentions on answerable ones. [V2: after planner and prompt fixes, the numbers are ...]. I have not yet run a
+abstentions on answerable ones. [V2: after planner and prompt fixes, a manual audit of the same 50 questions gives 40/50 (80%), up from 32/50 (64%); false abstentions fell from 16/42 to 4/42. The local judge scored the second run 43/50 (86%), but it is lenient: it credited five incomplete answers, so I quote the audited number. A stricter re-judge gives 38/50 (76%). One regression: a segment question was answered with the company total; the planner now sends segment questions to text search.]. I have not yet run a
 frontier model, so please treat these as a floor.
 
 Limits I know about: single annotator for the prose questions, 10-K only (no 10-Q/8-K), first-reported XBRL values
@@ -61,7 +61,7 @@ judge is lenient; numeric questions are scored by exact value match instead):
 
 Without the XBRL tool the same model gets 6/9 on the numeric questions, takes four times as long and uses five
 times the tokens. Most failures were abstentions: the model refuses when one part of a question is missing. I
-changed the prompts so it answers the parts it can and says what is missing. [V2: result ...]
+changed the prompts so it answers the parts it can and says what is missing. [V2: audited by reading every answer against the gold answer and the filing, the second run gets 40/50 (80%) vs 32/50 (64%) before, and false abstentions drop from 16/42 to 4/42. By type (audited, before -> after): single-hop 11 -> 15 of 17, multi-hop 2 -> 5 of 8, comparison 2 -> 3 of 8, numeric 9/9, unanswerable 8/8. The same-model judge said 34/50 -> 43/50, but it accepted five answers that left out part of the question. A stricter rubric plus a check that every gold figure appears in the answer gives 33/50 -> 38/50. The cost: answers got longer and claim support fell from 93% to 83%, and mean latency rose from 122 s to 157 s.]
 
 Things that surprised me: a 1,500-character cut-off on each passage dropped the answer in 23% of the cases where
 the right chunk had been retrieved (chunks are about 2,200 characters); and truncating evidence to the first N items

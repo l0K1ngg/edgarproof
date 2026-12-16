@@ -27,7 +27,7 @@ Ranked by how much each one hurts. "Owner" means it cannot be done from the box.
 
 ## Fixed in this pass (cheap ones)
 
-- Parser: PepsiCo and Intel financial statements are now Item 8 (tests; 51 of 57 filings unchanged).
+- Parser: PepsiCo and Intel financial statements are now Item 8 (tests; most other filings unchanged).
 - SEC User-Agent has no default and placeholders are rejected with a help message.
 - Evidence text for XBRL facts says the value is as first reported; docs say the same.
 - README: GIF first, comparison table; docs/examples.md with real outputs; issue and PR templates; CHANGELOG.

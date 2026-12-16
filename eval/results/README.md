@@ -159,6 +159,58 @@ How to read this:
 Raw outputs: [`eval/results/generation_local.json`](generation_local.json) and
 [`generation_local_nofacts_numeric.json`](generation_local_nofacts_numeric.json).
 
+### v2 run, manual audit and strict re-judge
+
+A second run of the same 50 questions (`generation_local_v2`) followed planner and prompt changes.
+The local 4B judge scored it 43/50 (86%), up from 34/50 (68%). **A manual audit does not agree with
+that figure, so 86% is not the headline.** Every answer of both runs was read against the gold answer
+and the filing text ([per-question audit](generation_local_v2_audit.jsonl); the audit was
+done by an AI agent, not a human).
+
+| Correct, out of 50 | v1 | v2 |
+| --- | ---: | ---: |
+| Original judge (lenient) | 34 (68%) | 43 (86%) |
+| Strict re-judge (strict rubric + gold-figure check) | 33 (66%) | 38 (76%) |
+| **Manual audit (headline)** | **32 (64%)** | **40 (80%)** |
+
+Audited correct by type (original judge in brackets):
+
+| Type | n | v1 audited | v2 audited |
+| --- | ---: | ---: | ---: |
+| single_hop | 17 | 11 (11) | 15 (14) |
+| multi_hop | 8 | 2 (4) | 5 (7) |
+| comparison | 8 | 2 (2) | 3 (5) |
+| numeric | 9 | 9 (9) | 9 (9) |
+| unanswerable | 8 | 8 (8) | 8 (8) |
+| **all** | 50 | **32 (34)** | **40 (43)** |
+
+On the 42 answerable questions the audit gives 24/42 (v1) and 32/42 (v2). False abstentions fell from
+16/42 to 4/42, and unanswerable questions were declined 8/8 in both runs. Citation hit went from 0.79
+to 0.90, claim support from 93% to 83%, and mean latency from 122 s to 157 s.
+
+**Why the judge over-scores.** In v2 it marked five incomplete answers correct although its own reason
+said a key part was missing: m09 (NVIDIA R&D headcount 27,100), m11 (Google Cloud revenue growth
+$10.1B), c03 (FY2024 29,600), c17 (NIKE May 2025 77,800), n03 (Costco FY2025 $1,878M). It also marked
+two answers wrong that give the gold answer and add extra true detail: s32 and r05 (r05 is borderline:
+it gives 26% and also 27% for 2024). In v1 it credited m01 (headquarters missing, called "implied") and
+m13 (139,800 instead of 138,100). The judge agreed with the audit on 48/50 (v1) and 43/50 (v2).
+
+**Stricter judge.** The rubric now requires every part of a multi-part question and the metric, segment,
+company and period asked for. A deterministic check also sets the score to 0 when a figure stated in the
+gold answer is missing from the answer (years, days, percentages and parenthesised alternatives are
+ignored; scale and rounding are tolerated). `edgarproof eval rejudge <results.json>` re-judges saved
+answers without re-running the agent and keeps the old scores as `correct_original`. The strict
+re-judge agrees with the audit on 49/50 (v1) and 48/50 (v2). It still misses m01 (the missing part is
+text, not a number) and still marks s32 and r05 wrong because of the extra detail.
+
+**Regression.** s17 is wrong in v2: it answered Meta's total operating loss instead of the Reality Labs
+loss (v1 was right). The v2 plan used only the XBRL facts tool, which holds company totals. Questions
+that name a segment now go to text search instead; this is covered by a test but not yet measured in a
+new generation run.
+
+The golden set was edited after these runs (fiscal years added to 12 questions, some spans extended),
+so a new generation run is needed before comparing with future runs.
+
 ### Demo
 
 Recorded with the same local model ([asciicast](../../docs/assets/ask.cast)): a numeric question answered from XBRL facts in about 29 s, then a text question answered from retrieved spans in about 73 s.
