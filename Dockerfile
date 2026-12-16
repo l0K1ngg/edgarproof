@@ -38,7 +38,7 @@ COPY --from=builder --chown=edgarproof:edgarproof /app/.venv /app/.venv
 ENV PATH="/app/.venv/bin:${PATH}" \
     PYTHONUNBUFFERED=1 \
     EDGARPROOF_DATA_DIR=/data
-USER edgarproof
+USER 10001
 WORKDIR /home/edgarproof
 VOLUME ["/data"]
 EXPOSE 8000
