@@ -74,7 +74,7 @@ QUESTIONS: list[dict[str, Any]] = [
             (
                 "NVDA",
                 2025,
-                "As of the end of fiscal year 2025, we had approximately 36,000 employees in 38 countries; 27,100 were engaged in research and development",
+                "As of the end of fiscal year 2025, we had approximately 36,000 employees in 38 countries; 27,100 were engaged in research and development and 8,900 were engaged in sales, marketing, operations, and administrative positions.",
             )
         ],
     ),
@@ -206,7 +206,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s15",
         "single_hop",
-        "Where is Coca-Cola's worldwide headquarters?",
+        "According to its fiscal 2024 10-K, where is Coca-Cola's worldwide headquarters?",
         "On a 35-acre complex in Atlanta, Georgia.",
         [
             (
@@ -219,7 +219,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s16",
         "single_hop",
-        "Where is Tesla's Gigafactory Berlin-Brandenburg located, and does Tesla own or lease it?",
+        "According to its fiscal 2024 10-K, where is Tesla's Gigafactory Berlin-Brandenburg located, and does Tesla own or lease it?",
         "Grunheide, Germany; it is owned.",
         [("TSLA", 2024, "Gigafactory Berlin-Brandenburg Grunheide, Germany Owned")],
     ),
@@ -252,7 +252,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s19",
         "single_hop",
-        "What share of the world's daily beverage servings do Coca-Cola's trademarked beverages account for?",
+        "According to its fiscal 2024 10-K, what share of the world's daily beverage servings do Coca-Cola's trademarked beverages account for?",
         "2.2 billion of the estimated 65 billion servings of all beverages consumed worldwide every day.",
         [
             (
@@ -265,7 +265,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s20",
         "single_hop",
-        "Into which business segments is Johnson & Johnson organized?",
+        "According to its fiscal 2024 10-K, into which business segments is Johnson & Johnson organized?",
         "Two segments: Innovative Medicine and MedTech.",
         [
             (
@@ -278,7 +278,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s21",
         "single_hop",
-        "What are Amazon's operating segments?",
+        "According to its fiscal 2024 10-K, what are Amazon's operating segments?",
         "Three segments: North America, International, and AWS.",
         [
             (
@@ -331,7 +331,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s26",
         "single_hop",
-        "When did Microsoft announce the third phase of its OpenAI strategic partnership?",
+        "According to its fiscal 2025 10-K, when did Microsoft announce the third phase of its OpenAI strategic partnership?",
         "In January 2023.",
         [
             (
@@ -366,7 +366,11 @@ QUESTIONS: list[dict[str, Any]] = [
         "How many consumer vehicles did Tesla deliver in 2024, and what was its worldwide employee headcount at year end?",
         "Approximately 1,789,000 vehicles delivered; headcount of 125,665 as of December 31, 2024.",
         [
-            ("TSLA", 2024, "delivered approximately 1,789,000 consumer vehicles"),
+            (
+                "TSLA",
+                2024,
+                "In 2024, we produced approximately 1,773,000 consumer vehicles and delivered approximately 1,789,000 consumer vehicles.",
+            ),
             (
                 "TSLA",
                 2024,
@@ -413,7 +417,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "m05",
         "multi_hop",
-        "Where is Coca-Cola headquartered and how many of the world's daily beverage servings carry its trademarks?",
+        "According to its fiscal 2024 10-K, where is Coca-Cola headquartered and how many of the world's daily beverage servings carry its trademarks?",
         "Atlanta, Georgia (35-acre complex); 2.2 billion of an estimated 65 billion daily servings.",
         [
             (
@@ -424,7 +428,7 @@ QUESTIONS: list[dict[str, Any]] = [
             (
                 "KO",
                 2024,
-                "account for 2.2 billion of the estimated 65 billion servings of all beverages consumed worldwide every day.",
+                "Beverages bearing trademarks owned by or licensed to the Company account for 2.2 billion of the estimated 65 billion servings of all beverages consumed worldwide every day.",
             ),
         ],
     ),
@@ -437,9 +441,13 @@ QUESTIONS: list[dict[str, Any]] = [
             (
                 "AAPL",
                 2025,
-                "The Company’s management, led by its Head of Corporate Information Security, has overall responsibility",
+                "The Company’s management, led by its Head of Corporate Information Security, has overall responsibility for identifying, assessing and managing any material risks from cybersecurity threats.",
             ),
-            ("AAPL", 2025, "the Company had approximately 166,000 full-time equivalent employees."),
+            (
+                "AAPL",
+                2025,
+                "As of September 27, 2025, the Company had approximately 166,000 full-time equivalent employees.",
+            ),
         ],
     ),
     q(
@@ -462,7 +470,11 @@ QUESTIONS: list[dict[str, Any]] = [
         "Which AMD product drove Data Center demand in 2024, and how many employees did AMD have at year end?",
         "AMD Instinct MI300X GPU accelerators deployed by hyperscale cloud customers; approximately 28,000 employees as of December 28, 2024.",
         [
-            ("AMD", 2024, "deploying our AMD Instinct MI300X GPU accelerators."),
+            (
+                "AMD",
+                2024,
+                "The demand for our Data Center AI accelerator products was very strong led by large hyperscale cloud customers deploying our AMD Instinct MI300X GPU accelerators.",
+            ),
             (
                 "AMD",
                 2024,
@@ -481,7 +493,11 @@ QUESTIONS: list[dict[str, Any]] = [
                 2025,
                 "We began shipping production systems of the Blackwell architecture in the fourth quarter of fiscal year 2025.",
             ),
-            ("NVDA", 2025, "27,100 were engaged in research and development"),
+            (
+                "NVDA",
+                2025,
+                "As of the end of fiscal year 2025, we had approximately 36,000 employees in 38 countries; 27,100 were engaged in research and development and 8,900 were engaged in sales, marketing, operations, and administrative positions.",
+            ),
         ],
     ),
     q(
@@ -524,7 +540,11 @@ QUESTIONS: list[dict[str, Any]] = [
         "How many employees does Johnson & Johnson have and into which segments is it organized (2024 10-K)?",
         "Approximately 138,100 employees; two segments, Innovative Medicine and MedTech.",
         [
-            ("JNJ", 2024, "have approximately 138,100 employees worldwide"),
+            (
+                "JNJ",
+                2024,
+                "Johnson & Johnson and its subsidiaries (the Company) have approximately 138,100 employees worldwide engaged in the research and development, manufacture and sale of a broad range of products in the healthcare field.",
+            ),
             (
                 "JNJ",
                 2024,
@@ -639,7 +659,11 @@ QUESTIONS: list[dict[str, Any]] = [
         "Did Tesla deliver more consumer vehicles in 2025 than in 2024?",
         "No. About 1,789,000 in 2024 versus about 1.64 million in 2025.",
         [
-            ("TSLA", 2024, "delivered approximately 1,789,000 consumer vehicles"),
+            (
+                "TSLA",
+                2024,
+                "In 2024, we produced approximately 1,773,000 consumer vehicles and delivered approximately 1,789,000 consumer vehicles.",
+            ),
             (
                 "TSLA",
                 2025,
@@ -689,8 +713,16 @@ QUESTIONS: list[dict[str, Any]] = [
         "How did Johnson & Johnson's employee count change between its 2023 and 2024 10-Ks?",
         "From approximately 131,900 to approximately 138,100.",
         [
-            ("JNJ", 2023, "have approximately 131,900 employees worldwide"),
-            ("JNJ", 2024, "have approximately 138,100 employees worldwide"),
+            (
+                "JNJ",
+                2023,
+                "Johnson & Johnson and its subsidiaries (the Company) have approximately 131,900 employees worldwide engaged in the research and development, manufacture and sale of a broad range of products in the healthcare field.",
+            ),
+            (
+                "JNJ",
+                2024,
+                "Johnson & Johnson and its subsidiaries (the Company) have approximately 138,100 employees worldwide engaged in the research and development, manufacture and sale of a broad range of products in the healthcare field.",
+            ),
         ],
     ),
     q(
@@ -755,7 +787,11 @@ QUESTIONS: list[dict[str, Any]] = [
         "Which company had more full-time employees in fiscal 2025, Apple or Microsoft?",
         "Microsoft, with approximately 228,000 versus Apple's approximately 166,000 full-time equivalents.",
         [
-            ("AAPL", 2025, "the Company had approximately 166,000 full-time equivalent employees."),
+            (
+                "AAPL",
+                2025,
+                "As of September 27, 2025, the Company had approximately 166,000 full-time equivalent employees.",
+            ),
             (
                 "MSFT",
                 2025,
@@ -945,7 +981,7 @@ QUESTIONS: list[dict[str, Any]] = [
     q(
         "s31",
         "single_hop",
-        "How do Pfizer and BioNTech share development costs for Comirnaty?",
+        "According to its fiscal 2024 10-K, how do Pfizer and BioNTech share development costs for Comirnaty?",
         "They share the costs of development for the Comirnaty program equally.",
         [
             (
@@ -1087,13 +1123,13 @@ QUESTIONS += [
     q(
         "r05",
         "single_hop",
-        "Which state's operations does Costco say it is highly dependent on, and how large are they?",
+        "According to its fiscal 2025 10-K, which state's operations does Costco say it is highly dependent on, and how large are they?",
         "California, which comprised 26% of U.S. net sales.",
         [
             (
                 "COST",
                 2025,
-                "we are highly dependent on our California operations, which comprised 26% of U.S.",
+                "Within the U.S., we are highly dependent on our California operations, which comprised 26% of U.S. net sales in 2025.",
             )
         ],
     ),
@@ -1165,7 +1201,7 @@ QUESTIONS += [
     q(
         "r11",
         "single_hop",
-        "Through when does AMD's wafer supply agreement with GF set pricing?",
+        "According to its fiscal 2025 10-K, through when does AMD's wafer supply agreement with GF set pricing?",
         "Through 2026, with a minimum annual capacity allocation.",
         [
             (
@@ -1178,7 +1214,7 @@ QUESTIONS += [
     q(
         "r12",
         "single_hop",
-        "Which acquisitions does the FTC antitrust lawsuit against Meta concern?",
+        "According to its fiscal 2025 10-K, which acquisitions does the FTC antitrust lawsuit against Meta concern?",
         "Instagram (acquired 2012) and WhatsApp (acquired 2014).",
         [
             (
@@ -1205,7 +1241,7 @@ QUESTIONS += [
     q(
         "n02",
         "single_hop",
-        "How did Walmart's ownership of Flipkart change between January 2023 and January 2024?",
+        "According to its fiscal 2026 10-K, how did Walmart's ownership of Flipkart change between January 2023 and January 2024?",
         "It increased from approximately 75% to approximately 85%.",
         [
             (

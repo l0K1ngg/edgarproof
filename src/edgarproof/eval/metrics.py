@@ -26,7 +26,11 @@ def overlaps(chunk: Span, gold: Span, min_overlap: int = MIN_OVERLAP) -> bool:
 
 
 def question_metrics(
-    ranked: Sequence[Span], gold: Sequence[Span], n_relevant: int, k: int
+    ranked: Sequence[Span],
+    gold: Sequence[Span],
+    n_relevant: int,
+    k: int,
+    groups: Sequence[Sequence[Span]] | None = None,
 ) -> dict[str, float]:
     """Metrics for one question at cutoff k.
 
@@ -37,13 +41,15 @@ def question_metrics(
     * ndcg: binary-relevance nDCG with the ideal ranking of n_relevant chunks.
     """
     top = list(ranked[:k])
-    covered = [any(overlaps(c, g) for c in top) for g in gold]
+    # A gold span counts as covered when the chunk overlaps it or any duplicate occurrence.
+    hops = list(groups) if groups is not None else [[g] for g in gold]
+    covered = [any(overlaps(c, g) for c in top for g in group) for group in hops]
     rel = [any(overlaps(c, g) for g in gold) for c in top]
     first = next((i for i, r in enumerate(rel) if r), None)
     dcg = sum(1.0 / math.log2(i + 2) for i, r in enumerate(rel) if r)
     idcg = sum(1.0 / math.log2(i + 2) for i in range(min(k, max(n_relevant, 1))))
     return {
-        "recall": sum(covered) / len(gold) if gold else 0.0,
+        "recall": sum(covered) / len(covered) if covered else 0.0,
         "hit": float(any(covered)),
         "full_hit": float(all(covered)) if gold else 0.0,
         "mrr": 1.0 / (first + 1) if first is not None else 0.0,

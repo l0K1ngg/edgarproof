@@ -71,6 +71,10 @@ def numbers_in(text: str) -> list[float]:
     return out
 
 
+#: Month names, to recognise a day-of-month number ("December 31, 2024").
+_MONTHS = "(January|February|March|April|May|June|July|August|September|October|November|December)"
+
+
 def numeric_match(answer: str, gold: GoldNumeric, rel_tol: float = 0.005) -> bool:
     """Deterministic check that *answer* states the XBRL value (rounding tolerated).
 
@@ -88,6 +92,73 @@ def numeric_match(answer: str, gold: GoldNumeric, rel_tol: float = 0.005) -> boo
             if abs(abs(scaled) - target) <= max(rel_tol * target, 0.0051):
                 return True
     return False
+
+
+_YEAR = re.compile(r"^(19|20)\d\d$")
+
+
+def required_numbers(gold_answer: str) -> list[tuple[float, tuple[float, ...]]]:
+    """The figures a gold answer states, as (value, acceptable equivalents).
+
+    Left out as not being the answer itself: years, percentages (a secondary "or 10%",
+    "up 65%"), day-of-month numbers ("December 31, 2024"), figures in parentheses (an
+    alternative unit such as pesos) and bare integers below 1000 without a comma.
+    """
+    out: list[tuple[float, tuple[float, ...]]] = []
+    depth = 0
+    for m in _NUMBER.finditer(gold_answer):
+        raw, scale = m.group(1), m.group(2)
+        before = gold_answer[: m.start()]
+        depth = before.count("(") - before.count(")")
+        digits = raw.replace("$", "").replace("(", "").replace(",", "").rstrip(".")
+        comma_after = raw.rstrip("$(").endswith(",")
+        try:
+            value = float(digits)
+        except ValueError:  # pragma: no cover - the regex only matches numbers
+            continue
+        after = gold_answer[m.end() :].lstrip()
+        if comma_after:
+            after = ", " + after
+        if depth > 0 or "(" in raw or after.startswith("%"):
+            continue
+        if (
+            not scale
+            and "." not in digits
+            and (
+                re.match(r",\s*(19|20)\d\d", after)
+                or re.search(r"(FY|,)\s*$", before)
+                or re.search(_MONTHS + r"\s+$", before)
+            )
+        ):
+            continue  # a day of the month: "December 31, 2024"
+        if (
+            not scale
+            and "," not in raw
+            and "." not in digits
+            and (_YEAR.match(digits) or value < 1000)
+        ):
+            continue
+        base = value * _SCALE[scale.lower()] if scale else value
+        equivalents = {base, value}
+        if scale:
+            equivalents |= {base / 1e3, base / 1e6, base / 1e9}
+        else:
+            equivalents |= {value * 1e3, value * 1e6, value * 1e9}
+        out.append((base, tuple(sorted(equivalents))))
+    return out
+
+
+def missing_numbers(answer: str, gold_answer: str, rel_tol: float = 0.006) -> list[float]:
+    """Gold figures that the answer does not state (any scale or rounding)."""
+    said = numbers_in(answer)
+    missing = []
+    for base, equivalents in required_numbers(gold_answer):
+        found = any(
+            abs(abs(a) - abs(e)) <= max(rel_tol * abs(e), 0.0051) for a in said for e in equivalents
+        )
+        if not found:
+            missing.append(base)
+    return missing
 
 
 def stratified_sample(
@@ -135,7 +206,11 @@ def evaluate_generation(
             result = RunResult(status="abstained", reason="agent error")
             error = f"{type(exc).__name__}: {exc}"
         latency = time.perf_counter() - t0
-        gold = [Span(e.accession, e.char_start, e.char_end) for e in q.evidence]
+        gold = [
+            Span(e.accession, a, b)
+            for e in q.evidence
+            for a, b in [(e.char_start, e.char_end), *e.alternates]
+        ]
         cited = _cited_spans(result)
         judgement = _Judgement(score=0, reason="agent error")
         if not error and q.answerable and result.status == "abstained":
@@ -157,6 +232,16 @@ def evaluate_generation(
                 judgement = _Judgement(score=0, reason="judge error")
         checks = result.checks
         value_match = numeric_match(result.answer, q.numeric) if q.numeric else None
+        missing = (
+            missing_numbers(result.answer, q.answer)
+            if q.answerable and result.status in ("answered", "reviewed") and not error
+            else []
+        )
+        if missing and judgement.score == 1:
+            # Deterministic completeness: every figure of the gold answer must be stated.
+            judgement = _Judgement(
+                score=0, reason=f"gold figures missing from the answer: {missing}"
+            )
         row: dict[str, Any] = {
             "id": q.id,
             "type": q.type,
@@ -165,6 +250,7 @@ def evaluate_generation(
             "answer": result.answer,
             "correct": int(judgement.score == 1),
             "value_match": value_match,
+            "missing_numbers": missing,
             "tools": sorted({str(e.get("kind", "text")) for e in result.evidence}),
             "judge_reason": judgement.reason,
             "citation_hit": bool(gold and any(overlaps(c, g) for c in cited for g in gold)),
@@ -197,6 +283,50 @@ def load_progress(path: Path) -> dict[str, dict[str, Any]]:
         if isinstance(row, dict) and "id" in row and not row.get("error"):
             rows[str(row["id"])] = row
     return rows
+
+
+def rejudge_rows(
+    rows: Sequence[dict[str, Any]],
+    gold: Mapping[str, GoldQuestion],
+    judge: LLM,
+) -> list[dict[str, Any]]:
+    """Re-judge saved answers with the current (strict) rubric plus the completeness check.
+
+    Only the judge is called again; the agent's answers are the saved ones. Each row keeps
+    its previous score as "correct_original".
+    """
+    out: list[dict[str, Any]] = []
+    for row in rows:
+        new = dict(row)
+        new["correct_original"] = row["correct"]
+        q = gold[str(row["id"])]
+        answered = row["status"] in ("answered", "reviewed")
+        if row.get("error"):
+            new["correct"] = 0
+        elif q.answerable and row["status"] == "abstained":
+            new["correct"] = 0
+            new["judge_reason"] = "abstained on an answerable question"
+        else:
+            prompt = prompts.JUDGE.format(
+                question=q.question,
+                answerable=q.answerable,
+                reference=q.answer,
+                answer=row["answer"],
+            )
+            try:
+                judgement, _ = complete_json(judge, prompt, _Judgement)
+            except Exception as exc:  # keep going; the row is marked, not dropped
+                judgement = _Judgement(score=0, reason=f"judge error: {type(exc).__name__}: {exc}")
+            score, reason = int(judgement.score == 1), judgement.reason
+            missing = (
+                missing_numbers(str(row["answer"]), q.answer) if q.answerable and answered else []
+            )
+            new["missing_numbers"] = missing
+            if missing and score == 1:
+                score, reason = 0, f"gold figures missing from the answer: {missing}"
+            new["correct"], new["judge_reason"] = score, reason
+        out.append(new)
+    return out
 
 
 def rescore_rows(rows: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:

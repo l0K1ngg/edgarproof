@@ -34,6 +34,9 @@ class GoldEvidence(BaseModel):
     quote: str
     char_start: int
     char_end: int
+    #: Other places in the same filing where the same quote occurs. A chunk that overlaps
+    #: any of them is as relevant as one that overlaps the span itself.
+    alternates: list[tuple[int, int]] = Field(default_factory=list)
 
 
 class GoldNumeric(BaseModel):

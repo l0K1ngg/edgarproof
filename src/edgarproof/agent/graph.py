@@ -183,6 +183,67 @@ def select_context(evidence: Sequence[Evidence], limit: int) -> list[Evidence]:
 _ITEM_NAMED = re.compile(r"\bitem\s*\d", re.IGNORECASE)
 
 
+#: Words that tie a figure to a business segment, product line or region. The XBRL facts
+#: store only holds consolidated company totals, so such questions must use the text.
+_SEGMENT_WORDS = re.compile(
+    r"\b(segments?|divisions?|business units?|reportable|product lines?|geographic)\b", re.I
+)
+#: "<Name> segment", "segment <Name>" or a possessive name before a metric ("Reality Labs loss").
+_NAMED_SEGMENT = re.compile(r"\b(?:[A-Z][\w&.-]*\s+){1,3}(?:segment|division)\b|\bsegment\s+[A-Z]")
+
+
+def asks_about_a_segment(question: str) -> bool:
+    """True when the question asks for a figure of a segment, not of the whole company."""
+    if _SEGMENT_WORDS.search(question) or _NAMED_SEGMENT.search(question):
+        return True
+    # "Meta's Reality Labs loss": a capitalised name right after the company's possessive
+    # that is not itself a metric word.
+    for m in re.finditer(
+        r"\b([A-Z][\w&.-]*)(?:'s|\u2019s)\s+((?:[A-Z][\w&.-]*\s*){1,3})", question
+    ):
+        tail = m.group(2).strip()
+        first = tail.split()[0] if tail else ""
+        if first and first.lower() not in _NOT_SEGMENT and not _YEARISH.match(first):
+            return True
+    return False
+
+
+_NOT_SEGMENT = {
+    "total",
+    "net",
+    "diluted",
+    "basic",
+    "consolidated",
+    "annual",
+    "fiscal",
+    "item",
+    "form",
+    "the",
+    "its",
+    "and",
+    "gaap",
+    "usd",
+    "us",
+    "u.s.",
+    "sec",
+    "10-k",
+    "md&a",
+}
+_YEARISH = re.compile(r"^(?:FY)?\d{4}$|^Q[1-4]$", re.I)
+
+
+def route_segment_questions_to_text(subs: Sequence[SubQuery], question: str) -> list[SubQuery]:
+    """Send facts sub-queries of a segment question to text search instead."""
+    if not asks_about_a_segment(question):
+        return list(subs)
+    return [
+        SubQuery({**sq, "tool": "text", "query": sq["query"] or question})
+        if sq.get("tool") == "facts"
+        else sq
+        for sq in subs
+    ]
+
+
 def normalize_plan(subs: Sequence[SubQuery], question: str, max_sub: int) -> list[SubQuery]:
     """Make a planner's output robust, whatever model wrote it.
 
@@ -300,6 +361,7 @@ class ResearchAgent:
         )
         if not subs:
             subs = [SubQuery(query=state["question"], tickers=[], fiscal_years=[], items=[])]
+        subs = route_segment_questions_to_text(subs, state["question"])
         return {
             "sub_queries": subs,
             "attempts": 0,

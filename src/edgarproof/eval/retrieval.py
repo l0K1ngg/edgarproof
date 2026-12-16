@@ -17,7 +17,21 @@ RetrieverFactory = Callable[[str], HybridRetriever]
 
 
 def _gold_spans(q: GoldQuestion) -> list[Span]:
-    return [Span(e.accession, e.char_start, e.char_end) for e in q.evidence]
+    """Gold spans, each followed by the spans of its duplicate occurrences (alternatives)."""
+    spans: list[Span] = []
+    for e in q.evidence:
+        spans.append(Span(e.accession, e.char_start, e.char_end))
+        spans.extend(Span(e.accession, a, b) for a, b in e.alternates)
+    return spans
+
+
+def _gold_groups(q: GoldQuestion) -> list[list[Span]]:
+    """One group per gold span: the span plus its duplicate occurrences."""
+    return [
+        [Span(e.accession, e.char_start, e.char_end)]
+        + [Span(e.accession, a, b) for a, b in e.alternates]
+        for e in q.evidence
+    ]
 
 
 def count_relevant_chunks(store: IndexStore, gold: Sequence[Span]) -> int:
@@ -60,6 +74,7 @@ def evaluate_retrieval(
     """Run every mode over the answerable questions; return metrics per mode, k and type."""
     answerable = [q for q in questions if q.answerable and q.evidence]
     gold = {q.id: _gold_spans(q) for q in answerable}
+    groups = {q.id: _gold_groups(q) for q in answerable}
     n_rel = {q.id: count_relevant_chunks(store, gold[q.id]) for q in answerable}
     k_max = max(ks)
     results: dict[str, Any] = {
@@ -82,7 +97,9 @@ def evaluate_retrieval(
             ranked = [_hit_span(h) for h in hits]
             row: dict[str, Any] = {"id": q.id, "type": q.type}
             for k in ks:
-                row[f"@{k}"] = question_metrics(ranked, gold[q.id], n_rel[q.id], k)
+                row[f"@{k}"] = question_metrics(
+                    ranked, gold[q.id], n_rel[q.id], k, groups=groups[q.id]
+                )
                 if q.numeric is not None:
                     row[f"value_hit@{k}"] = value_hit(q, hits, k)
             per_q.append(row)

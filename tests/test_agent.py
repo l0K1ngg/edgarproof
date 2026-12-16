@@ -599,3 +599,42 @@ def test_normalize_plan_splits_comparisons_per_company_and_year_and_drops_guesse
     assert len(named) == 1 and named[0]["items"] == ["5"]
     two = SubQuery(query="q", tickers=["A", "B"], fiscal_years=[2024, 2025], items=[])
     assert len(normalize_plan([two], "compare", max_sub=5)) == 4
+
+
+def test_segment_questions_do_not_use_the_company_total_facts_tool(
+    populated: Ingestor, embed: HashEmbedding, tmp_path: Path
+) -> None:
+    from edgarproof.agent.graph import asks_about_a_segment
+
+    assert asks_about_a_segment(
+        "By how much did Meta's Reality Labs loss from operations increase in 2024?"
+    )
+    assert asks_about_a_segment("What drove demand in AMD's Data Center segment in 2024?")
+    assert asks_about_a_segment("How large was the operating profit of the Reality Labs segment?")
+    for plain in (
+        "What was Apple's total net sales in fiscal 2025?",
+        "How much did NVIDIA spend on research and development in fiscal 2026?",
+        "What were Disney's total revenues for fiscal 2024?",
+        "What was Microsoft's net income for fiscal 2025?",
+    ):
+        assert not asks_about_a_segment(plain), plain
+
+    plan = {
+        "sub_queries": [
+            {"tool": "facts", "tickers": ["EXRB"], "fiscal_years": [2025], "metrics": ["revenue"]}
+        ]
+    }
+    script = {
+        "TASK: PLAN": [json.dumps(plan)],
+        "TASK: GRADE": [SUFFICIENT],
+        "TASK: SYNTHESIZE": [SYNTH],
+        "TASK: VERIFY": [VERIFY_OK],
+    }
+    with _facts_store(tmp_path) as facts:
+        agent = ResearchAgent(
+            FakeLLM(script=script), HybridRetriever(populated.store, embed), facts=facts
+        )
+        segment = agent.invoke("How much revenue did EXRB's Cloud segment make in FY2025?")
+        total = agent.invoke("What was EXRB revenue in FY2025?")
+    assert not any(e.get("kind") == "fact" for e in segment.evidence)
+    assert any(e.get("kind") == "fact" for e in total.evidence)

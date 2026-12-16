@@ -457,3 +457,66 @@ def test_cli_generation_resume_continues_an_interrupted_run(
     assert resumed["per_question"][0] == kept
     assert resumed["summary"]["n"] == 2
     assert not (out / "generation.progress.jsonl").exists()
+
+
+def test_duplicate_occurrence_counts_by_overlap() -> None:
+    gold = [Span("a", 100, 700), Span("a", 5000, 5600)]
+    ranked = [Span("a", 4900, 5700)]
+    plain = question_metrics(ranked, gold, 1, 1)
+    grouped = question_metrics(ranked, gold, 1, 1, groups=[[gold[0], gold[1]]])
+    assert plain["recall"] == 0.5  # without groups the duplicate is a second required span
+    assert grouped["recall"] == 1.0
+    assert grouped["full_hit"] == 1.0
+
+
+def test_golden_spans_record_duplicate_occurrences() -> None:
+    root = Path(__file__).resolve().parents[1]
+    path = root / "eval/datasets/golden.jsonl"
+    rows = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
+    with_alts = {r["id"] for r in rows for e in r["evidence"] if e.get("alternates")}
+    assert {"s20", "s21", "v10"} <= with_alts
+    for r in rows:
+        for e in r["evidence"]:
+            text = (root / "data/filings" / (e["accession"] + ".txt")).read_text()
+            for a, b in e.get("alternates", []):
+                assert text[a:b] == e["quote"]
+                assert a != e["char_start"]
+
+
+def test_completeness_check_flags_missing_gold_figures() -> None:
+    from edgarproof.eval.generation import missing_numbers, required_numbers
+
+    gold = "Costco's self-insurance liabilities were $1,878 million and $1,612 million."
+    assert [b for b, _ in required_numbers(gold)] == [1878e6, 1612e6]
+    assert missing_numbers("They were $1,878 million.", gold) == [1612e6]
+    assert missing_numbers("They were $1.878 billion and 1,612 million.", gold) == []
+    # Years, days, percentages and parenthesised alternatives are not required figures.
+    assert required_numbers("On December 31, 2024, up 26% (1,234 pesos) in FY2025.") == []
+
+
+def test_completeness_check_on_saved_runs_matches_the_audit() -> None:
+    from edgarproof.eval.generation import missing_numbers
+
+    gold = {
+        json.loads(line)["id"]: json.loads(line)
+        for line in (Path(__file__).resolve().parents[1] / "eval/datasets/golden.jsonl")
+        .read_text()
+        .splitlines()
+        if line.strip()
+    }
+    root = Path(__file__).resolve().parents[1] / "eval/results"
+    expected = {
+        "generation_local.json": {"m13"},
+        "generation_local_v2.json": {"m09", "m11", "c03", "c17", "n03", "s17"},
+    }
+    for name, want in expected.items():
+        data = json.loads((root / name).read_text())
+        rows = data["per_question"] if isinstance(data, dict) else data
+        flagged = {
+            r["id"]
+            for r in rows
+            if gold[r["id"]]["answerable"]
+            and r["status"] in ("answered", "reviewed")
+            and missing_numbers(str(r["answer"]), gold[r["id"]]["answer"])
+        }
+        assert flagged == want, name

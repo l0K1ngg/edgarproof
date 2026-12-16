@@ -701,5 +701,43 @@ def eval_rescore(
     typer.echo(md)
 
 
+@eval_app.command("rejudge")
+def eval_rejudge(
+    ctx: typer.Context,
+    path: Annotated[Path, typer.Argument(help="A generation results .json file.")],
+    dataset: Annotated[Path, typer.Option(help="Golden JSONL.")] = DEFAULT_DATASET,
+    out: Annotated[
+        Path | None, typer.Option(help="Where to write; default <name>_strict.json next to it.")
+    ] = None,
+) -> None:
+    """Re-judge saved answers with the strict rubric and the completeness check (no agent re-run).
+
+    The original scores are kept in each row as "correct_original" and in the output as
+    "summary_original".
+    """
+    from edgarproof.eval.dataset import load_dataset
+    from edgarproof.eval.generation import generation_markdown, rejudge_rows, summarize_generation
+    from edgarproof.models import build_llm
+
+    results = json.loads(path.read_text(encoding="utf-8"))
+    gold = {q.id: q for q in load_dataset(dataset)}
+    try:
+        rows = rejudge_rows(results["per_question"], gold, build_llm(_settings(ctx)))
+    except EdgarProofError as exc:
+        raise _fail(exc) from exc
+    strict = {
+        **results,
+        "summary_original": results["summary"],
+        "judge": "strict rubric + deterministic completeness check",
+        "per_question": rows,
+        "summary": summarize_generation(rows),
+    }
+    target = out or path.with_name(path.stem + "_strict.json")
+    target.write_text(json.dumps(strict, indent=2, default=str) + "\n")
+    md = generation_markdown(strict, f"Generation, strict re-judge ({results['model']})")
+    target.with_suffix(".md").write_text(md)
+    typer.echo(md)
+
+
 if __name__ == "__main__":  # pragma: no cover
     app()

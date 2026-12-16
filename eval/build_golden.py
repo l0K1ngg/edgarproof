@@ -147,6 +147,7 @@ def numeric_questions(
                             quote=text[start:end],
                             char_start=start,
                             char_end=end,
+                            alternates=other_occurrences(text, text[start:end], start),
                         )
                     ],
                     numeric=GoldNumeric(
@@ -160,6 +161,17 @@ def numeric_questions(
                 )
             )
     return out
+
+
+def other_occurrences(text: str, quote: str, chosen: int) -> list[tuple[int, int]]:
+    """Spans of every occurrence of *quote* in *text* except the one starting at *chosen*."""
+    spans: list[tuple[int, int]] = []
+    pos = text.find(quote)
+    while pos != -1:
+        if pos != chosen and quote:
+            spans.append((pos, pos + len(quote)))
+        pos = text.find(quote, pos + 1)
+    return spans
 
 
 def filing_index(data_dir: Path) -> dict[tuple[str, int], str]:
@@ -222,6 +234,7 @@ def main() -> int:
                     quote=quote,
                     char_start=start,
                     char_end=start + len(quote),
+                    alternates=other_occurrences(text, quote, start),
                 )
             )
         if args.skip_missing and len(errors) > n_errors:
