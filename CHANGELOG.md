@@ -4,6 +4,11 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+### Added
+- Harder question set `eval/datasets/golden_hard.jsonl` (28 questions, AI-authored), not yet run for generation.
+- v3 generation run on the local model with a per-question audit (AI agent, not a human):
+  audited 42/50, judge and strict re-judge 41/50.
+
 ### Changed (post-baseline optimisation round)
 - **Agent**: planner rules for comparisons (one sub-query per company and period, split in code when the model does
   not), guessed Item filters dropped unless the question names an Item, partial answers with an explicit

@@ -210,10 +210,64 @@ text, not a number) and still marks s32 and r05 wrong because of the extra detai
 **Regression.** s17 is wrong in v2: it answered Meta's total operating loss instead of the Reality Labs
 loss (v1 was right). The v2 plan used only the XBRL facts tool, which holds company totals. Questions
 that name a segment now go to text search instead; this is covered by a test but not yet measured in a
-new generation run.
+new generation run. (Measured in v3 below: s17 is correct.)
 
 The golden set was edited after these runs (fiscal years added to 12 questions, some spans extended),
 so a new generation run is needed before comparing with future runs.
+
+### v3 run: segment routing fix, audited
+
+A third run of the same 50 questions (`generation_local_v3`) used the edited golden set and the
+segment-routing fix (questions that name a segment no longer go to the XBRL company-total tool).
+50/50 answered, 0 errors. Every answer was read against the gold answer and the filing text
+([per-question audit](eval/results/generation_local_v3_audit.jsonl)); as for v1 and v2, **the audit
+was done by an AI agent, not a human**.
+
+| Correct, out of 50 | v1 | v2 | v3 |
+| --- | ---: | ---: | ---: |
+| Original judge (lenient) | 34 (68%) | 43 (86%) | 41 (82%) |
+| Strict re-judge (strict rubric + gold-figure check) | 33 (66%) | 38 (76%) | 41 (82%) |
+| **Manual audit (headline)** | **32 (64%)** | **40 (80%)** | **42 (84%)** |
+
+Audited correct by type (original judge in brackets):
+
+| Type | n | v1 audited | v2 audited | v3 audited |
+| --- | ---: | ---: | ---: | ---: |
+| single_hop | 17 | 11 (11) | 15 (14) | 15 (14) |
+| multi_hop | 8 | 2 (4) | 5 (7) | 7 (7) |
+| comparison | 8 | 2 (2) | 3 (5) | 3 (3) |
+| numeric | 9 | 9 (9) | 9 (9) | 9 (9) |
+| unanswerable | 8 | 8 (8) | 8 (8) | 8 (8) |
+| **all** | 50 | **32 (34)** | **40 (43)** | **42 (41)** |
+
+On the 42 answerable questions the audit gives 24/42 (v1), 32/42 (v2) and 34/42 (v3). False
+abstentions fell from 4/42 (v2) to 2/42 (v3: c04, c16); unanswerable questions were declined 8/8.
+Citation hit was 0.96 and claim support 87%.
+
+**Comparability.** Seven of the 50 sampled questions were edited in the golden set after v2 (s21,
+s31 and r05 got the fiscal year or filing named in the question; m02, m09, m13, c14 and r05 had gold
+spans extended to full sentences), so v3 is not strictly comparable with v2. On those 7 the audit
+gives 6/7 in both v2 and v3 (m09 wrong to correct, m13 correct to wrong). On the other 43 it gives
+34/43 (v2) and 36/43 (v3).
+
+**Verdict changes, v2 to v3 (audit).** Wrong to correct: s17, m09, m10, m11. Correct to wrong: s06,
+m13. s17 now answers the Reality Labs loss from operations (up $1.61 billion, 10%, from 2023), not
+Meta's company total, and is correct. m09, m10 and m11 were incomplete or abstained in v2 and are
+complete in v3. s06 gives the FY2025 and FY2024 Microsoft Cloud revenue levels but never states the
+growth the question asks for. m13 says 139,800 employees instead of about 138,100 (the "Employees"
+row rather than the full-time-equivalent row of J&J's human-capital table).
+
+**Judges vs audit.** The original judge and the strict re-judge both score v3 41/50 and agree with
+the audit on 47/50. Both credit s06, whose answer does not state the growth, and both mark s23 and
+s32 wrong for adding true extra detail, as in v2. The strict re-judge changed no v3 score.
+
+**Still weak: comparisons (3/8).** c03 gives no yearly totals, c17 misses the May 2025 count, c18
+gives U.S. and international headcount instead of the total, and c04 and c16 abstain.
+
+**Harder set.** [`eval/datasets/golden_hard.jsonl`](eval/datasets/golden_hard.jsonl) adds 28 harder
+questions (12 multi-hop, 13 comparison, 3 unanswerable), written and checked by an AI agent. Only a
+BM25 retrieval check has been run on it (Recall@10 0.347 open, 0.427 with gold filters); there are
+no generation results for it yet.
 
 ### Demo
 
