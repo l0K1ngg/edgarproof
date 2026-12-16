@@ -21,9 +21,9 @@ retrieval in parallel, grades the evidence, rewrites queries when it is weak, sy
 and can pause for human review with interrupt(). There is a CLI, a REST/SSE API and an MCP server.
 
 What I measured, with the negative results left in (126 hand-checked questions over 60 10-Ks from 20 companies):
-hybrid retrieval beats BM25 and dense alone (Recall@10 0.648 vs 0.547 / 0.560); rendering tables as markdown made it
+hybrid retrieval beats BM25 and dense alone (Recall@10 0.705 vs 0.560 / 0.582); rendering tables as markdown made it
 worse; a cross-encoder reranker helps numeric questions and hurts comparison questions; text retrieval alone
-reaches only 0.32 recall on numeric questions, which is why the XBRL tool exists.
+reaches only 0.46 recall on numeric questions, which is why the XBRL tool exists.
 
 Generation results so far are from a small local model only (Qwen3-4B Q4_K_M, CPU, 50 sampled questions, judged
 by the same model): numeric 9/9, trap questions 8/8 declined, but comparison questions 2/8 and 38% false

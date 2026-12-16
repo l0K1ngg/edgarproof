@@ -68,7 +68,7 @@ characterisation of that pattern, not a claim about any specific project.
 | --- | --- | --- |
 | Citations | Document or page level | Character span into the saved filing, checked mechanically |
 | Wrong or invented claims | Prompt says "only use the context" | Claim-level verifier drops unsupported claims or pauses for a human |
-| Numbers | Read off text chunks (text-only recall on our numeric questions: 0.32) | XBRL facts tool with accession and URL; 9/9 vs 6/9 correct with a small local model |
+| Numbers | Read off text chunks (text-only recall on our numeric questions: 0.46) | XBRL facts tool with accession and URL; 9/9 vs 6/9 correct with a small local model |
 | "Not in the filings" questions | Rarely tested | 12 trap questions; 8/8 correctly declined in the local-model baseline |
 | Evidence that each part helps | None | 126-question golden set, retrieval ablations including negative results |
 | Needs a paid API | Usually | Ingestion, retrieval and a 4B local LLM run on CPU; any OpenAI-compatible endpoint works |
@@ -82,11 +82,12 @@ across Items 1, 1A, 7 and 8. Setup, per-type breakdown and caveats are in [`eval
 
 | Mode | Recall@10 (open) | Evidence hit@10 (open) | MRR@10 (open) | Recall@10 (filtered) | Value hit@5 (numeric, open / filtered) | ms/query |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| BM25 | 0.547 | 0.491 | 0.301 | 0.725 | 0.429 / 0.571 | 6 |
-| Dense (bge-small) | 0.560 | 0.509 | 0.328 | 0.696 | 0.357 / 0.536 | 27 |
-| **Hybrid (RRF, default)** | **0.648** | **0.596** | **0.389** | **0.753** | 0.607 / 0.821 | 18 |
-| Hybrid + MiniLM rerank | 0.671 | 0.623 | 0.390 | 0.816 | 0.750 / 0.964 | 546 |
+| BM25 | 0.560 | 0.509 | 0.351 | 0.743 | 0.429 / 0.571 | 7 |
+| Dense (bge-small) | 0.582 | 0.535 | 0.362 | 0.735 | 0.357 / 0.536 | 22 |
+| **Hybrid (RRF, default)** | **0.705** | **0.649** | **0.442** | **0.806** | 0.607 / 0.821 | 20 |
+| Hybrid + MiniLM rerank | 0.715 | 0.667 | 0.464 | 0.833 | 0.750 / 0.964 | 577 |
 
+- **Re-run on the edited golden set.** The golden set was edited after the earlier run: duplicate occurrences of a gold quote in the same filing now count as alternatives, some fragment spans were extended to full sentences, and 12 questions now name their fiscal year. Recall went up for that reason (hybrid open Recall@10 0.648 → 0.705), not because retrieval changed. The markdown-table and Item 8 comparisons below were measured on the earlier golden set.
 - **Open vs filtered.** *Open* uses no metadata filters. *Filtered* applies the gold ticker and
   fiscal-year filters, which is what a perfect planner would extract (+10 points of recall).
 - **Evidence hit** counts a question only if *all* of its gold spans are in the top 10.
@@ -95,7 +96,7 @@ across Items 1, 1A, 7 and 8. Setup, per-type breakdown and caveats are in [`eval
 - **The reranker is type-dependent.** It lifts numeric questions (value hit@5 0.82 → 0.96
   filtered) but hurts comparison questions (Recall@10 0.62 → 0.55 filtered) and costs ~530 ms, so
   it stays off; numeric sub-queries go to the XBRL facts tool instead.
-- **Numbers are hard for text retrieval** (numeric Recall@10 0.32 open), which is why the facts
+- **Numbers are hard for text retrieval** (numeric Recall@10 0.46 open), which is why the facts
   tool exists.
 - **Markdown tables hurt.** Rendering 10-K tables as markdown lowered hybrid Recall@10 from 0.677
   to 0.624 (paired, 112 questions), so flat rows stay the default.

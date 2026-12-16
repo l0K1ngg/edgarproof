@@ -33,33 +33,35 @@ ticker and year used as filters, which simulates a perfect planner).
 
 | Mode | Recall@10 open | Evidence hit@10 open | MRR@10 open | Recall@10 filtered | MRR@10 filtered | Value hit@5 open / filtered | ms/query |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| BM25 | 0.547 | 0.491 | 0.301 | 0.725 | 0.483 | 0.429 / 0.571 | 6 |
-| Dense | 0.560 | 0.509 | 0.328 | 0.696 | 0.457 | 0.357 / 0.536 | 27 |
-| Hybrid | 0.648 | 0.596 | 0.389 | 0.753 | 0.539 | 0.607 / 0.821 | 18 |
-| Hybrid + rerank | 0.671 | 0.623 | 0.390 | 0.816 | 0.562 | 0.750 / 0.964 | 546 |
+| BM25 | 0.560 | 0.509 | 0.351 | 0.743 | 0.498 | 0.429 / 0.571 | 7 |
+| Dense | 0.582 | 0.535 | 0.362 | 0.735 | 0.478 | 0.357 / 0.536 | 22 |
+| Hybrid | 0.705 | 0.649 | 0.442 | 0.806 | 0.576 | 0.607 / 0.821 | 20 |
+| Hybrid + rerank | 0.715 | 0.667 | 0.464 | 0.833 | 0.612 | 0.750 / 0.964 | 577 |
 
 Recall@10 by type (open; filtered in parentheses):
 
 | Mode | single-hop | multi-hop | comparison | numeric |
 | --- | ---: | ---: | ---: | ---: |
-| Hybrid | 0.849 (0.925) | 0.607 (0.857) | 0.596 (0.623) | 0.321 (0.464) |
-| Hybrid + rerank | 0.849 (0.943) | 0.607 (0.821) | 0.579 (0.553) | 0.429 (0.750) |
+| Hybrid | 0.887 (0.925) | 0.643 (0.857) | 0.596 (0.623) | 0.464 (0.679) |
+| Hybrid + rerank | 0.868 (0.943) | 0.607 (0.821) | 0.579 (0.553) | 0.571 (0.821) |
+
+- **Re-run on the edited golden set.** The golden set was edited after the earlier run: duplicate occurrences of a gold quote in the same filing now count as alternatives, some fragment spans were extended to full sentences, and 12 questions now name their fiscal year. Recall went up for that reason (hybrid open Recall@10 0.648 → 0.705), not because retrieval changed. The markdown-table and Item 8 comparisons below were measured on the earlier golden set.
 
 ## Key findings
 
-1. **Hybrid fusion still wins** over either retriever alone on the larger set (Recall@10 0.648 vs
-   0.560 dense and 0.547 BM25).
+1. **Hybrid fusion still wins** over either retriever alone on the larger set (Recall@10 0.705 vs
+   0.582 dense and 0.560 BM25).
 2. **The reranker result flipped, and it depends on question type.** On the old 78-question set
-   (mostly Item 1 prose) MiniLM lowered Recall@10. On the new set it helps overall (0.648 to 0.671
-   open, 0.753 to 0.816 filtered), entirely through numeric questions (value hit@5 0.607 to 0.750
+   (mostly Item 1 prose) MiniLM lowered Recall@10. On the new set it helps overall (0.705 to 0.715
+   open, 0.806 to 0.833 filtered), entirely through numeric questions (value hit@5 0.607 to 0.750
    open, 0.821 to 0.964 filtered), while it still hurts comparison questions (0.623 to 0.553
    filtered). It stays off by default: it costs about 530 ms per query, and the agent sends
    numeric sub-queries to the XBRL facts tool, which returns the exact value with provenance
    without any retrieval.
-3. **Numbers are the weak spot of text retrieval.** Numeric Recall@10 is 0.321 open: a statement
+3. **Numbers are the weak spot of text retrieval.** Numeric Recall@10 is 0.464 open: a statement
    line such as "Total net sales 416,161 391,035" carries little lexical or semantic signal. This
    is the measured motivation for the facts tool (`edgarproof facts get AAPL revenue -y 2025`).
-4. **Filters remain the biggest lever** (+10.5 points of hybrid Recall@10), which the planner
+4. **Filters remain the biggest lever** (+10.1 points of hybrid Recall@10), which the planner
    targets by extracting tickers and years.
 
 ### Markdown tables: a negative result
