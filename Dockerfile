@@ -1,4 +1,3 @@
-# syntax=docker/dockerfile:1.7
 # EdgarProof API / MCP image. Build:  docker build -t edgarproof .
 # Run:   docker run -p 8000:8000 -v edgarproof-data:/data --env-file .env edgarproof
 # Other entrypoints:  docker run ... edgarproof ingest AAPL --years 2   |   ... edgarproof mcp
@@ -8,7 +7,7 @@ ARG PYTHON_VERSION=3.12
 FROM ghcr.io/astral-sh/uv:0.13 AS uv
 
 # ---- build: resolve the locked environment into /app/.venv ----------------------------
-FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
+FROM public.ecr.aws/docker/library/python:${PYTHON_VERSION}-slim-bookworm AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
@@ -27,7 +26,7 @@ RUN --mount=type=cache,target=/root/.cache/uv \
         $(printf -- '--extra %s ' $(echo "$EDGARPROOF_EXTRAS" | tr ',' ' '))
 
 # ---- runtime: no compiler, no uv, non-root -------------------------------------------
-FROM python:${PYTHON_VERSION}-slim-bookworm AS runtime
+FROM public.ecr.aws/docker/library/python:${PYTHON_VERSION}-slim-bookworm AS runtime
 LABEL org.opencontainers.image.title="edgarproof" \
       org.opencontainers.image.description="Auditable agentic RAG over SEC filings" \
       org.opencontainers.image.licenses="MIT"
