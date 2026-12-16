@@ -87,6 +87,7 @@ ignore = ["PLR0913", "PLR0917", "PLR2004", "PLR0911", "PLC0415"]
 [tool.ruff.lint.per-file-ignores]
 "src/edgarproof/agent/prompts.py" = ["E501"]
 "eval/golden_source.py" = ["E501", "RUF001"]
+"eval/golden_hard_source.py" = ["E501", "RUF001"]
 "tests/**" = ["PLR0915", "PT018", "PLR0913"]
 
 [tool.ruff.lint.isort]
