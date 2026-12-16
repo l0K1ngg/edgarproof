@@ -5,7 +5,7 @@
 
 ---
 
-**项目地址**：https://github.com/OWNER/edgarproof
+**项目地址**：https://github.com/l0K1ngg/edgarproof
 
 **类别**：Python
 
@@ -29,7 +29,7 @@ EdgarProof 是一个面向 SEC 10-K 年报的可审计 Agentic RAG 引擎。用 
 **示例代码**：
 
 ```bash
-git clone https://github.com/OWNER/edgarproof && cd edgarproof
+git clone https://github.com/l0K1ngg/edgarproof && cd edgarproof
 uv sync
 export EDGARPROOF_SEC_USER_AGENT="<你的姓名> <你的邮箱>"   # SEC 要求提供真实联系方式
 

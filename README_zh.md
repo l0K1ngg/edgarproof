@@ -198,7 +198,7 @@ EdgarProof 围绕四个原则构建：
 ## 快速开始（约 5 分钟）
 
 ```bash
-git clone https://github.com/OWNER/edgarproof && cd edgarproof
+git clone https://github.com/l0K1ngg/edgarproof && cd edgarproof
 uv sync                                                        # 精简核心，Python 3.10+（加 --all-extras 安装 API、MCP、LanceDB）
 export EDGARPROOF_SEC_USER_AGENT="<你的姓名> <你的邮箱>"   # SEC 要求提供真实联系方式，没有默认值
 

@@ -4,7 +4,7 @@
 
 **Auditable agentic RAG over SEC 10-K filings: every claim is verified and cites an exact character span.**
 
-[![CI](https://github.com/OWNER/edgarproof/actions/workflows/ci.yml/badge.svg)](https://github.com/OWNER/edgarproof/actions/workflows/ci.yml)
+[![CI](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml/badge.svg)](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-informational)
@@ -278,7 +278,7 @@ Recorded with the same local model ([asciicast](docs/assets/ask.cast)): a numeri
 ## Quickstart (about 5 minutes)
 
 ```bash
-git clone https://github.com/OWNER/edgarproof && cd edgarproof
+git clone https://github.com/l0K1ngg/edgarproof && cd edgarproof
 uv sync                                                        # lean core, Python 3.10+ (add --all-extras for API, MCP, LanceDB)
 export EDGARPROOF_SEC_USER_AGENT="<your name> <your email>"   # required by the SEC; no default
 

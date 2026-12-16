@@ -33,7 +33,7 @@ frontier model, so please treat these as a floor.
 Limits I know about: single annotator for the prose questions, 10-K only (no 10-Q/8-K), first-reported XBRL values
 (restatements are not applied), 20 large-cap companies.
 
-Code, ADRs and all result files: https://github.com/OWNER/edgarproof
+Code, ADRs and all result files: https://github.com/l0K1ngg/edgarproof
 
 ## r/LocalLLaMA
 
@@ -68,4 +68,4 @@ the right chunk had been retrieved (chunks are about 2,200 characters); and trun
 silently dropped the second company in comparison questions.
 
 Everything is reproducible with one script per run, with resume and a watchdog for llama-server stalls. Repo:
-https://github.com/OWNER/edgarproof. Happy to take suggestions for a better small model for structured JSON output.
+https://github.com/l0K1ngg/edgarproof. Happy to take suggestions for a better small model for structured JSON output.
