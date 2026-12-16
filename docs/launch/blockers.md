@@ -7,8 +7,9 @@ Ranked by how much each one hurts. "Owner" means it cannot be done from the box.
 2. **No result from a strong model (owner: needs an LLM key).** The only generation numbers come from a 4B model that
    also judges itself: 62% correct on answerable questions, 38% false abstentions, comparison 2/8. Even if the design
    is sound, a reviewer reads these as "does not work well". A run with a frontier or DeepSeek-class model, with a
-   second judge, is the single biggest credibility gain. The v2 run on the local model (planner, prompt and evidence
-   fixes) is in progress.
+   second judge, is the single biggest credibility gain. The v2 and v3 runs on the local model (planner, prompt and evidence
+   fixes) are done: audited 40/50 (v2) and 42/50 (v3), audits by an AI agent, not a human. The harder set
+   (28 questions, AI-authored) gets 20/28 audited.
 3. **Single annotator on the golden set.** The prose questions have one author. A second annotator pass is being done
    by another agent; agreement numbers should go into eval/results/README.md.
 4. **Install friction (owner for PyPI).** Not on PyPI, so no "pip install edgarproof" or "uvx edgarproof". First run

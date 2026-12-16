@@ -12,6 +12,7 @@ FROM python:${PYTHON_VERSION}-slim-bookworm AS builder
 COPY --from=uv /uv /usr/local/bin/uv
 ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PYTHON_DOWNLOADS=never
 WORKDIR /app
+SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 # Extras (comma-separated): serve = API + MCP, lancedb = vector backend, langfuse, all
 ARG EDGARPROOF_EXTRAS="serve,lancedb"
 COPY pyproject.toml uv.lock README.md LICENSE ./

@@ -263,9 +263,20 @@ s32 wrong for adding true extra detail, as in v2. The strict re-judge changed no
 gives U.S. and international headcount instead of the total, and c04 and c16 abstain.
 
 **Harder set.** [`eval/datasets/golden_hard.jsonl`](../datasets/golden_hard.jsonl) adds 28 harder
-questions (12 multi-hop, 13 comparison, 3 unanswerable), written and checked by an AI agent. Only a
-BM25 retrieval check has been run on it (Recall@10 0.347 open, 0.427 with gold filters); there are
-no generation results for it yet.
+questions (12 multi-hop, 13 comparison, 3 unanswerable), written and checked by an AI agent. Before this run, only a
+BM25 retrieval check had been run on it (Recall@10 0.347 open, 0.427 with gold filters).
+
+A local generation run on it (`generation_local_hard`, 28/28 answered, 0 errors) was audited question by question against the gold answers and spans ([per-question audit](generation_local_hard_audit.jsonl)). **The audited score is 20/28 (71%)**: multi-hop 7/12, comparison 10/13, unanswerable 3/3. The local judge gives 18/28 (64%), and the strict re-judge also 18/28. **Both the hard set and this audit were made by an AI agent, not a human.**
+
+| Hard set, correct out of 28 | multi_hop (12) | comparison (13) | unanswerable (3) | all |
+| --- | ---: | ---: | ---: | ---: |
+| **Audit (AI agent, headline)** | 7 | 10 | 3 | **20** |
+| Local judge | 6 | 9 | 3 | 18 |
+| Strict re-judge | 6 | 9 | 3 | 18 |
+
+Judge and audit disagree on 4 questions: the judge credited hm03, which gives Reality Labs and total revenue but never states the share; the completeness check marked hm11, hm12 and hc10 wrong for leaving out gold figures that the questions do not ask for. Main failures: the inputs are given but the asked ratio or change is not computed (hm02, hm03, hc12), one part of a multi-part question is left out (hm04, hm08, hm10, hc04), and one false abstention (hc13).
+
+The run started at 21:17 on Dec 16, before the PEP/INTC re-ingest (21:22-21:47), and the eval process loads the index once, so hm09 (INTC), hc07 and hu03 (PEP) ran against the old Item labels for those filings. All three are audited correct. Only BM25 retrieval was re-checked after the re-ingest; Recall@10 stayed 0.347 open and 0.427 filtered.
 
 ### Demo
 

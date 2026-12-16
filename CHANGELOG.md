@@ -5,7 +5,16 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 ## [Unreleased]
 
 ### Added
-- Harder question set `eval/datasets/golden_hard.jsonl` (28 questions, AI-authored), not yet run for generation.
+- Hard-set generation run on the local model with a per-question audit (AI agent, not a human):
+  audited 20/28, judge and strict re-judge 18/28.
+- Gzipped filing texts under `tests/fixtures/filings/` so the golden-span test runs on a clean checkout.
+
+### Fixed
+- CI: `UV_LINK_MODE=copy` so NLTK does not refuse hardlinked stopword files; hadolint DL4006 in the
+  Dockerfile (`SHELL` with pipefail); actions moved off Node 20.
+
+### Added
+- Harder question set `eval/datasets/golden_hard.jsonl` (28 questions, AI-authored), not yet run for generation at that point.
 - v3 generation run on the local model with a per-question audit (AI agent, not a human):
   audited 42/50, judge and strict re-judge 41/50.
 

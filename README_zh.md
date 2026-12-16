@@ -187,7 +187,19 @@ EdgarProof 围绕四个原则构建：
 
 **仍然薄弱：对比题（3/8）。** c03 没有给出任何一年的员工总数，c17 缺 2025 年 5 月的人数，c18 给的是美国和国际员工数而不是总数，c04 和 c16 拒答。
 
-**更难的题集。** [`eval/datasets/golden_hard.jsonl`](eval/datasets/golden_hard.jsonl) 新增 28 道更难的题（12 道 multi-hop、13 道 comparison、3 道 unanswerable），由 AI 代理编写和核对。目前只在其上跑过 BM25 检索检查（Recall@10 开放检索 0.347，按标准过滤 0.427），还没有生成评测结果。
+**更难的题集。** [`eval/datasets/golden_hard.jsonl`](eval/datasets/golden_hard.jsonl) 新增 28 道更难的题（12 道 multi-hop、13 道 comparison、3 道 unanswerable），由 AI 代理编写和核对。在此之前只在其上跑过 BM25 检索检查（Recall@10 开放检索 0.347，按标准过滤 0.427）。
+
+本地模型在其上做了一次生成评测（`generation_local_hard`，28/28 题完成，0 个错误），并逐题对照标准答案和证据区间做了复核（[逐题复核](eval/results/generation_local_hard_audit.jsonl)）。**复核结果为 20/28（71%）**：multi-hop 7/12，comparison 10/13，unanswerable 3/3。本地评委给 18/28（64%），严格复评也是 18/28。**更难的题集和这次复核都由 AI 代理完成，不是人工。**
+
+| 更难题集，答对题数（共 28） | multi_hop（12） | comparison（13） | unanswerable（3） | 合计 |
+| --- | ---: | ---: | ---: | ---: |
+| **复核（AI 代理，主数字）** | 7 | 10 | 3 | **20** |
+| 本地评委 | 6 | 9 | 3 | 18 |
+| 严格复评 | 6 | 9 | 3 | 18 |
+
+评委与复核有 4 题不一致：评委给 hm03 判了对，但它只给出 Reality Labs 收入和总收入，没有说出占比；完整性检查因为答案没写出题目并未要求的标准答案数字，把 hm11、hm12、hc10 判错。主要失败类型：给出了计算所需的数字，却没有算出题目问的比率或变化（hm02、hm03、hc12）；多部分问题漏答其中一部分（hm04、hm08、hm10、hc04）；一次错误拒答（hc13）。
+
+这次运行在 12 月 16 日 21:17 开始，早于 PEP/INTC 重新导入（21:22–21:47），而评测进程只在启动时加载一次索引，因此 hm09（INTC）、hc07 和 hu03（PEP）用的是这两家公司旧的 Item 标签。这三题复核都判为正确。重新导入之后只重新检查了 BM25 检索，Recall@10 仍为开放检索 0.347、按标准过滤 0.427。
 
 ### 演示
 

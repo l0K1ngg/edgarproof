@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import json
 import time
 from pathlib import Path
@@ -469,6 +470,17 @@ def test_duplicate_occurrence_counts_by_overlap() -> None:
     assert grouped["full_hit"] == 1.0
 
 
+def _filing_text(root: Path, accession: str) -> str:
+    """Normalised filing text: the local copy in data/filings, or the gzipped copy
+    committed under tests/fixtures/filings for clean checkouts (CI)."""
+    local = root / "data/filings" / (accession + ".txt")
+    if local.exists():
+        return local.read_text()
+    fixture = root / "tests/fixtures/filings" / (accession + ".txt.gz")
+    with gzip.open(fixture, "rt", encoding="utf-8") as fh:
+        return fh.read()
+
+
 def test_golden_spans_record_duplicate_occurrences() -> None:
     root = Path(__file__).resolve().parents[1]
     path = root / "eval/datasets/golden.jsonl"
@@ -477,7 +489,7 @@ def test_golden_spans_record_duplicate_occurrences() -> None:
     assert {"s20", "s21", "v10"} <= with_alts
     for r in rows:
         for e in r["evidence"]:
-            text = (root / "data/filings" / (e["accession"] + ".txt")).read_text()
+            text = _filing_text(root, e["accession"])
             for a, b in e.get("alternates", []):
                 assert text[a:b] == e["quote"]
                 assert a != e["char_start"]
