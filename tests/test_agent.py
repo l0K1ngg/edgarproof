@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 from langchain_core.callbacks import BaseCallbackHandler
@@ -12,7 +12,7 @@ from llama_index.core.base.llms.types import CompletionResponse
 
 from edgarproof.agent import AgentConfig, ResearchAgent
 from edgarproof.agent.graph import _Plan
-from edgarproof.agent.state import Evidence, merge_evidence
+from edgarproof.agent.state import AgentState, Claim, Evidence, SubQuery, merge_evidence
 from edgarproof.agent.structured import (
     StructuredOutputError,
     complete_json,
@@ -638,3 +638,271 @@ def test_segment_questions_do_not_use_the_company_total_facts_tool(
         total = agent.invoke("What was EXRB revenue in FY2025?")
     assert not any(e.get("kind") == "fact" for e in segment.evidence)
     assert any(e.get("kind") == "fact" for e in total.evidence)
+
+
+# --- completeness check, calculator and partial answers -----------------------------------
+def _evidence_item(i: int, ticker: str, text: str) -> Evidence:
+    return Evidence(
+        node_id=f"n{i}",
+        query="q",
+        score=1.0,
+        ticker=ticker,
+        fiscal_year=2025,
+        item="8",
+        item_title="Financial Statements",
+        accession=f"acc-{ticker}",
+        source_url="",
+        char_start=0,
+        char_end=len(text),
+        text=text,
+    )
+
+
+def _complete_state(question: str, claims: list[Claim], tickers: list[str]) -> AgentState:
+    evidence = [
+        _evidence_item(
+            0, "EXRB", "Net revenue 2,410 and 2,042 million dollars. Gross profit 1,075 and 841."
+        ),
+        _evidence_item(1, "ACME", "ACME net revenue 1,000; gross profit 600."),
+    ]
+    return AgentState(
+        question=question,
+        claims=claims,
+        evidence=evidence,
+        context_ids=["n0", "n1"],
+        sub_queries=[
+            SubQuery(query="q", tickers=[t], fiscal_years=[2025], items=[]) for t in tickers
+        ],
+    )
+
+
+def test_complete_runs_requested_calculations_with_citations() -> None:
+    reply = json.dumps(
+        {
+            "parts": [{"part": "EXRB gross margin in 2025", "answered": True}],
+            "calculations": [
+                {
+                    "op": "ratio",
+                    "label": "EXRB gross margin in 2025",
+                    "a": {"value": "1,075", "source": "E1"},
+                    "b": {"value": "2,410", "source": "E1"},
+                },
+                # an operand the evidence does not hold is rejected, not computed
+                {
+                    "op": "ratio",
+                    "label": "made up",
+                    "a": {"value": "9,999", "source": "E1"},
+                    "b": {"value": "2,410", "source": "E1"},
+                },
+            ],
+        }
+    )
+    verify = json.dumps(
+        {"checks": [{"claim": 0, "supported": True}, {"claim": 1, "supported": True}]}
+    )
+    llm = FakeLLM(script={"TASK: COMPLETE": [reply], "TASK: VERIFY": [verify]})
+    agent = ResearchAgent(llm, cast(Any, None), AgentConfig(), corpus={"EXRB": [2025]})
+    claims = [
+        Claim(text="Gross profit was 1,075 in 2025.", citations=["E1"]),
+        Claim(text="Net revenue was 2,410 in 2025.", citations=["E1"]),
+    ]
+    state = _complete_state("What was EXRB's gross margin in 2025?", claims, ["EXRB"])
+    update = agent.complete(state)
+    computed = [c for c in update["claims"] if c.get("computed")]
+    assert [c["text"] for c in computed] == [
+        "EXRB gross margin in 2025: 44.6% (calculated as 1,075 / 2,410)"
+    ]
+    assert computed[0]["citations"] == ["E1"]
+    assert update["missing_hint"] == []
+    assert "1 rejected" in update["trace"][0]
+    # computed claims are accepted by verify without asking the LLM about them
+    verified = agent.verify({**state, "claims": update["claims"]})
+    assert all(c["supported"] for c in verified["checks"] if c["claim"] == 2)
+    assert "TASK: VERIFY" in llm.prompts[-1] and "44.6%" not in llm.prompts[-1]
+
+
+def test_comparison_needs_both_companies_and_a_verdict() -> None:
+    reply = json.dumps({"parts": [], "calculations": []})
+    agent = ResearchAgent(
+        FakeLLM(script={"TASK: COMPLETE": [reply]}),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025], "ACME": [2025]},
+    )
+    claims = [Claim(text="EXRB net revenue was 2,410.", citations=["E1"])]
+    state = _complete_state(
+        "Which company had higher net revenue in 2025, EXRB or ACME?", claims, ["EXRB", "ACME"]
+    )
+    update = agent.complete(state)
+    assert update["missing_hint"] == [
+        "the figure for ACME",
+        "an explicit verdict comparing EXRB and ACME",
+    ]
+    # a targeted search is planned for the company without a figure
+    assert update["sub_queries"][0]["tickers"] == ["ACME"]
+    assert agent.route_complete({**state, **update, "completion_round": 1}) == "retrieve_more"  # type: ignore[typeddict-item]
+    # only one extra round: afterwards the answer goes to verification as it is
+    assert agent.route_complete({**state, **update, "completion_round": 2}) == "verify"  # type: ignore[typeddict-item]
+
+
+def test_single_part_questions_skip_the_completeness_llm_call() -> None:
+    llm = FakeLLM(script={})
+    agent = ResearchAgent(llm, cast(Any, None), AgentConfig(), corpus={"EXRB": [2025]})
+    state = _complete_state(
+        "Who makes EXRB's robot chassis?", [Claim(text="x", citations=["E1"])], ["EXRB"]
+    )
+    update = agent.complete(state)
+    assert llm.prompts == ()
+    assert update["completion_round"] == 1
+
+
+def test_missing_parts_trigger_one_targeted_retrieval_and_a_second_draft(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    first = json.dumps(
+        {"answerable": True, "claims": [{"text": "Net revenue was 2,410.", "citations": ["E1"]}]}
+    )
+    second = json.dumps(
+        {
+            "answerable": True,
+            "claims": [
+                {"text": "Net revenue was 2,410.", "citations": ["E1"]},
+                {"text": "Gross profit was 1,075.", "citations": ["E1"]},
+            ],
+        }
+    )
+    missing = json.dumps(
+        {"parts": [{"part": "gross profit in 2025", "answered": False, "search": "gross profit"}]}
+    )
+    done = json.dumps({"parts": [{"part": "gross profit in 2025", "answered": True}]})
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [first, second],
+            "TASK: COMPLETE": [missing, done],
+            "TASK: VERIFY": [
+                json.dumps(
+                    {
+                        "checks": [
+                            {"claim": 0, "supported": True},
+                            {"claim": 1, "supported": True},
+                        ]
+                    }
+                )
+            ],
+        },
+    )
+    out = agent.invoke("What were EXRB's net revenue and gross profit in 2025?")
+    assert out.status == "answered"
+    assert any(t.startswith("retrieve_more") for t in out.trace)
+    assert "Gross profit was 1,075." in out.answer
+    synth_prompts = [p for p in llm.prompts if "TASK: SYNTHESIZE" in p]
+    assert len(synth_prompts) == 2
+    assert (
+        "did not answer these parts" in synth_prompts[1]
+        and "gross profit in 2025" in synth_prompts[1]
+    )
+
+
+def test_refusal_that_quotes_the_evidence_is_retried_as_a_partial_answer(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    refusal = json.dumps(
+        {
+            "answerable": False,
+            "reason": "The evidence lists net revenue of 2,410 but it is not clearly the total.",
+        }
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [
+                json.dumps(
+                    {"sub_queries": [{"query": "net revenue gross profit", "tickers": ["EXRB"]}]}
+                )
+            ],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [refusal, SYNTH],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+    )
+    out = agent.invoke("Who makes EXRB's robot chassis?")
+    assert out.status == "answered"
+    synth_prompts = [p for p in llm.prompts if "TASK: SYNTHESIZE" in p]
+    assert len(synth_prompts) == 2
+    assert "A first attempt declined" in synth_prompts[1]
+
+
+def test_refusal_without_quoted_figures_still_abstains(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    refusal = json.dumps(
+        {"answerable": False, "reason": "Nothing about the other company is in the filings."}
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [refusal, SYNTH],
+        },
+    )
+    out = agent.invoke("Did EXRB or Initech have the higher margin in 2025?")
+    assert out.status == "abstained"
+    assert sum("TASK: SYNTHESIZE" in p for p in llm.prompts) == 1
+
+
+def test_figure_detection_ignores_bare_years() -> None:
+    from edgarproof.agent.graph import figures_in, reason_quotes_evidence
+
+    assert figures_in("In fiscal 2026 the total was $713,163 million") == {"713163"}
+    assert not reason_quotes_evidence("No data for fiscal 2026.", "fiscal 2026 revenue 1,000")
+    assert reason_quotes_evidence("only 1,000 is shown", "fiscal 2026 revenue 1,000")
+
+
+def test_self_computed_percentages_are_recognised() -> None:
+    from edgarproof.agent.graph import uncited_percentages
+
+    texts = {"E1": "Operating income 1,200; revenue 4,800; up 12% from last year"}
+    assert uncited_percentages(Claim(text="The margin was 25.1%.", citations=["E1"]), texts)
+    assert not uncited_percentages(Claim(text="It rose 12%.", citations=["E1"]), texts)
+    assert not uncited_percentages(Claim(text="Revenue was 4,800.", citations=["E1"]), texts)
+
+
+def test_a_calculation_answers_the_part_it_was_requested_for() -> None:
+    from edgarproof.agent.graph import covers
+
+    claim = "ACME's operating margin in fiscal 2026: 60.4% (calculated as 1,200 / 4,800)"
+    assert covers(claim, "ACME's operating margin in fiscal 2026")
+    assert not covers(claim, "ACME's data center revenue in fiscal 2026")
+
+
+def test_exhausted_grading_that_quotes_the_evidence_still_synthesizes(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    insufficient = json.dumps(
+        {"sufficient": False, "reason": "Net revenue of 2,410 is listed but not confirmed."}
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [
+                json.dumps(
+                    {"sub_queries": [{"query": "net revenue gross profit", "tickers": ["EXRB"]}]}
+                )
+            ],
+            "TASK: GRADE": [insufficient],
+            "TASK: SYNTHESIZE": [SYNTH],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+        max_attempts=0,
+    )
+    out = agent.invoke("Who makes EXRB's robot chassis?")
+    assert out.status == "answered"
+    assert any("TASK: SYNTHESIZE" in p for p in llm.prompts)

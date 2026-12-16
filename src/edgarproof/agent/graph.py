@@ -1,11 +1,16 @@
 """The research agent as a LangGraph StateGraph.
 
-    START -> plan --Send x N--> retrieve --> grade --sufficient--> synthesize --> verify
-                                  ^            |                      |            |
-                                  |       insufficient            unanswerable   all ok -> finalize
-                                  +-- rewrite <+ (attempts left)       |            |
-                                               +-- (exhausted) --> abstain <-------+
-                                                            unsupported -> human_review (interrupt)
+    START -> plan --Send x N--> retrieve --> grade --sufficient--> synthesize --> complete
+                                  ^            |                      |    ^          |
+                                  |       insufficient       unanswerable  |   parts missing (once)
+                                  +-- rewrite <+ (attempts left)       |    +-- retrieve_more
+                                               +-- (exhausted) --> abstain            |
+                                                                       complete --> verify
+                                      verify: all ok -> finalize; unsupported -> human_review
+
+"complete" splits the question into its parts, asks for calculations (ratios, changes,
+differences, comparisons) that the deterministic calculator in agent/calc.py runs, and
+checks that every part and, for comparisons, every company and a verdict are answered.
 
 Dependencies (LLM, retriever) are injected, so tests run fully offline with FakeLLM.
 """
@@ -28,6 +33,7 @@ from llama_index.core.llms.llm import LLM
 from pydantic import BaseModel, Field
 
 from edgarproof.agent import prompts
+from edgarproof.agent.calc import CalcSpec, OperandSpec, run_calculations
 from edgarproof.agent.result import RunResult, RunStats
 from edgarproof.agent.state import (
     AgentState,
@@ -40,7 +46,7 @@ from edgarproof.agent.state import (
     Tool,
     evidence_id,
 )
-from edgarproof.agent.structured import complete_json, metered
+from edgarproof.agent.structured import StructuredOutputError, complete_json, metered
 from edgarproof.errors import RunNotPausedError, UnknownThreadError
 from edgarproof.facts import METRICS, Fact, FactsStore
 from edgarproof.retrieval.filters import SearchFilters
@@ -105,6 +111,43 @@ class _Check(BaseModel):
 
 class _Verification(BaseModel):
     checks: list[_Check] = Field(default_factory=list)
+
+
+class _OperandModel(BaseModel):
+    value: str | float = ""
+    source: str = ""
+    label: str = ""
+
+
+class _CalcModel(BaseModel):
+    op: str
+    label: str = ""
+    a: _OperandModel
+    b: _OperandModel
+    unit: str = ""
+
+    def to_spec(self) -> CalcSpec:
+        def side(o: _OperandModel) -> OperandSpec:
+            return OperandSpec(value=str(o.value), source=o.source, label=o.label)
+
+        return CalcSpec(
+            op=self.op.strip().lower(),
+            label=self.label,
+            a=side(self.a),
+            b=side(self.b),
+            unit=self.unit,
+        )
+
+
+class _Part(BaseModel):
+    part: str = ""
+    answered: bool = True
+    search: str = ""
+
+
+class _Completion(BaseModel):
+    parts: list[_Part] = Field(default_factory=list)
+    calculations: list[_CalcModel] = Field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -244,6 +287,94 @@ def route_segment_questions_to_text(subs: Sequence[SubQuery], question: str) -> 
     ]
 
 
+#: Questions whose answer may need arithmetic or has several parts get a completeness check.
+_NEEDS_CHECK = re.compile(
+    r"\b(margin|share|percent(?:age)?|ratio|proportion|grow(?:th|n)?|grew|increase[ds]?|"
+    r"decrease[ds]?|decline[ds]?|fell|fall|drop(?:ped)?|change[ds]?|difference|how much|"
+    r"how large|higher|lower|larger|smaller|more|less|faster|slower|bigger|greater|"
+    r"compare[ds]?|versus|vs)\b",
+    re.I,
+)
+_QUESTION_WORDS = re.compile(
+    r"\b(what|which|how|who|when|where|why|did|does|do|was|were|is|are)\b", re.I
+)
+_COMPARATIVE_Q = re.compile(
+    r"\b(which|higher|lower|larger|smaller|more|less|faster|slower|bigger|greater|"
+    r"compare[ds]?|versus|vs|or)\b",
+    re.I,
+)
+_VERDICT = re.compile(
+    r"\b(higher|lower|larger|smaller|more|less|faster|slower|bigger|greater|exceed\w*|"
+    r"outpac\w*|about the same|than)\b",
+    re.I,
+)
+#: A figure in prose: has a thousands separator, a decimal point, a currency sign or 5+ digits.
+_FIGURE = re.compile(r"\$\s?\d[\d,]*(?:\.\d+)?|\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+\.\d+|\d{5,}")
+
+
+def needs_completion_check(question: str) -> bool:
+    """True when an answer may need a calculation or has several parts to cover."""
+    return bool(_NEEDS_CHECK.search(question)) or len(_QUESTION_WORDS.findall(question)) >= 2
+
+
+def figures_in(text: str) -> set[str]:
+    """Figures quoted in prose, normalised ("$713,163" -> "713163"); bare years are skipped."""
+    return {re.sub(r"[^\d.]", "", m.group(0)) for m in _FIGURE.finditer(text)}
+
+
+def reason_quotes_evidence(reason: str, evidence_text: str) -> bool:
+    """True if a refusal's own reason quotes a figure that is in the evidence: then the
+    evidence had something to say, and a partial answer beats an abstention."""
+    quoted = figures_in(reason)
+    if not quoted:
+        return False
+    have = figures_in(evidence_text) | {
+        re.sub(r"[^\d.]", "", n) for n in re.findall(r"\d[\d,]*(?:\.\d+)?", evidence_text)
+    }
+    return bool(quoted & have)
+
+
+_PERCENT = re.compile(r"(\d[\d,]*(?:\.\d+)?)\s*%")
+
+
+def uncited_percentages(claim: Claim, evidence_text: dict[str, str]) -> bool:
+    """True if the claim states a percentage that none of its cited passages contains."""
+    cited = " ".join(evidence_text.get(c, "") for c in claim["citations"])
+    have = {m.group(1).replace(",", "") for m in _PERCENT.finditer(cited)}
+    stated = {m.group(1).replace(",", "") for m in _PERCENT.finditer(claim["text"])}
+    return bool(stated - have)
+
+
+_STOP = {"the", "and", "for", "was", "were", "what", "which", "how", "its", "with", "from", "that"}
+
+
+def _words(text: str) -> set[str]:
+    return {w for w in re.findall(r"[a-z0-9]+", text.lower()) if len(w) > 2 and w not in _STOP}
+
+
+def covers(claim_text: str, part: str, share: float = 0.6) -> bool:
+    """True if a claim mentions most content words of a question part (a calculation the
+    model requested answers the part it flagged as missing in the same reply)."""
+    want = _words(part)
+    return bool(want) and len(want & _words(claim_text)) >= share * len(want)
+
+
+def comparison_gaps(
+    question: str, tickers: Sequence[str], claims: Sequence[Claim], context: Sequence[Evidence]
+) -> list[str]:
+    """Deterministic checks for a comparison of companies: a value for each company and an
+    explicit verdict."""
+    if len(tickers) < 2 or not _COMPARATIVE_Q.search(question):
+        return []
+    gaps: list[str] = []
+    by_id = {evidence_id(i): ev for i, ev in enumerate(context)}
+    cited = {by_id[c]["ticker"] for cl in claims for c in cl["citations"] if c in by_id}
+    gaps.extend(f"the figure for {t}" for t in tickers if t not in cited)
+    if not any(_VERDICT.search(cl["text"]) for cl in claims):
+        gaps.append("an explicit verdict comparing " + " and ".join(tickers))
+    return gaps
+
+
 def normalize_plan(subs: Sequence[SubQuery], question: str, max_sub: int) -> list[SubQuery]:
     """Make a planner's output robust, whatever model wrote it.
 
@@ -300,6 +431,8 @@ class ResearchAgent:
         g.add_node("grade", self._instrument("grade", self.grade))
         g.add_node("rewrite", self._instrument("rewrite", self.rewrite))
         g.add_node("synthesize", self._instrument("synthesize", self.synthesize))
+        g.add_node("complete", self._instrument("complete", self.complete))
+        g.add_node("retrieve_more", self._instrument("retrieve_more", self.retrieve_more))
         g.add_node("verify", self._instrument("verify", self.verify))
         g.add_node("human_review", self._instrument("human_review", self.human_review))
         g.add_node("abstain", self._instrument("abstain", self.abstain))
@@ -309,7 +442,9 @@ class ResearchAgent:
         g.add_edge("retrieve", "grade")
         g.add_conditional_edges("grade", self.route_grade, ["synthesize", "rewrite", "abstain"])
         g.add_conditional_edges("rewrite", self.fan_out, ["retrieve"])
-        g.add_conditional_edges("synthesize", self.route_synthesis, ["verify", "abstain"])
+        g.add_conditional_edges("synthesize", self.route_synthesis, ["complete", "abstain"])
+        g.add_conditional_edges("complete", self.route_complete, ["retrieve_more", "verify"])
+        g.add_edge("retrieve_more", "synthesize")
         g.add_conditional_edges("verify", self.route_verify, ["finalize", "human_review"])
         g.add_edge("human_review", "finalize")
         g.add_edge("abstain", END)
@@ -338,8 +473,14 @@ class ResearchAgent:
 
         return cast(F, node)
 
-    def _context(self, state: AgentState) -> list[Evidence]:
-        return select_context(state.get("evidence", []), self.config.max_evidence)
+    def _context(self, state: AgentState | dict[str, Any]) -> list[Evidence]:
+        """The evidence the claims' E-ids refer to: fixed when the claims were written."""
+        evidence = state.get("evidence", [])
+        ids = state.get("context_ids")
+        if ids:
+            by_id = {e["node_id"]: e for e in evidence}
+            return [by_id[i] for i in ids if i in by_id]
+        return select_context(evidence, self.config.max_evidence)
 
     def _evidence_text(self, state: AgentState) -> str:
         return format_evidence(self._context(state), self.config.passage_chars)
@@ -449,6 +590,12 @@ class ResearchAgent:
             return "synthesize"
         if state.get("attempts", 0) < self.config.max_attempts:
             return "rewrite"
+        if state.get("evidence") and reason_quotes_evidence(
+            state.get("grade_reason", ""), self._evidence_text(state)
+        ):
+            # The grader's own reason quotes figures from the evidence: attempt a partial
+            # answer instead of abstaining outright.
+            return "synthesize"
         return "abstain"
 
     def rewrite(self, state: AgentState) -> dict[str, Any]:
@@ -464,31 +611,163 @@ class ResearchAgent:
         }
 
     def synthesize(self, state: AgentState) -> dict[str, Any]:
-        prompt = prompts.SYNTHESIZE.format(
-            question=state["question"], evidence=self._evidence_text(state)
-        )
-        out, calls = complete_json(self.llm, prompt, _Synthesis)
+        context = select_context(state.get("evidence", []), self.config.max_evidence)
+        evidence_text = format_evidence(context, self.config.passage_chars)
+        hint = ""
+        if state.get("missing_hint"):
+            hint = prompts.MISSING_HINT.format(
+                parts="\n".join(f"- {p}" for p in state.get("missing_hint", []))
+            )
+        out, calls = self._synthesize(state["question"], evidence_text, hint)
+        trace: list[str] = []
+        if (not out.answerable or not out.claims) and reason_quotes_evidence(
+            out.reason, evidence_text
+        ):
+            # The refusal itself quotes figures from the evidence: try a partial answer.
+            retry_hint = hint + prompts.RETRY_PARTIAL.format(reason=out.reason[:500])
+            out, more = self._synthesize(state["question"], evidence_text, retry_hint)
+            calls += more
+            trace.append("synthesize: refusal quoted the evidence, retried for a partial answer")
         claims = [Claim(text=c.text, citations=c.citations) for c in out.claims]
         if not out.answerable or not claims:
+            if state.get("completion_round", 0) > 0 and state.get("claims"):
+                # A second draft failed: keep the first one (and the context it cites).
+                return {
+                    "llm_calls": calls,
+                    "trace": [*trace, "synthesize: second draft declined, keeping the first"],
+                }
             return {
                 "claims": [],
                 "sufficient": False,
                 "grade_reason": out.reason or "model declined",
                 "llm_calls": calls,
-                "trace": ["synthesize: unanswerable"],
+                "trace": [*trace, "synthesize: unanswerable"],
             }
         return {
             "claims": claims,
             "missing": out.missing,
+            "context_ids": [e["node_id"] for e in context],
             "llm_calls": calls,
             "trace": [
+                *trace,
                 f"synthesize: {len(claims)} claims"
-                + (f", {len(out.missing)} part(s) missing" if out.missing else "")
+                + (f", {len(out.missing)} part(s) missing" if out.missing else ""),
             ],
         }
 
+    def _synthesize(self, question: str, evidence_text: str, hint: str) -> tuple[_Synthesis, int]:
+        prompt = prompts.SYNTHESIZE.format(question=question, evidence=evidence_text)
+        if hint:
+            prompt = prompt.replace("\nQuestion: ", hint + "\nQuestion: ", 1)
+        return complete_json(self.llm, prompt, _Synthesis)
+
     def route_synthesis(self, state: AgentState) -> str:
-        return "verify" if state.get("claims") else "abstain"
+        return "complete" if state.get("claims") else "abstain"
+
+    def _planned_tickers(self, state: AgentState) -> list[str]:
+        known = {t.upper() for t in self.corpus}
+        seen: list[str] = []
+        for sq in state.get("sub_queries", []):
+            for t in sq["tickers"]:
+                if t.upper() not in seen and (not known or t.upper() in known):
+                    seen.append(t.upper())
+        return seen
+
+    def complete(self, state: AgentState) -> dict[str, Any]:
+        """Run requested calculations and find parts of the question left unanswered."""
+        question = state["question"]
+        rnd = state.get("completion_round", 0) + 1
+        claims = [c for c in state.get("claims", []) if not c.get("computed")]
+        if not needs_completion_check(question):
+            return {"completion_round": rnd, "trace": ["complete: single-part question"]}
+        context = self._context(state)
+        claims_text = "\n".join(
+            f"{i}. {c['text']} (cites {', '.join(c['citations'])})" for i, c in enumerate(claims)
+        )
+        prompt = prompts.COMPLETE.format(
+            question=question,
+            claims=claims_text or "(none)",
+            evidence=format_evidence(context, self.config.passage_chars),
+        )
+        try:
+            out, calls = complete_json(self.llm, prompt, _Completion)
+        except StructuredOutputError:
+            return {
+                "completion_round": rnd,
+                "llm_calls": 2,
+                "trace": ["complete: no valid reply, draft kept"],
+            }
+        texts = {evidence_id(i): ev["text"] for i, ev in enumerate(context)}
+        computed, notes = run_calculations([c.to_spec() for c in out.calculations], texts)
+        if computed:
+            # A figure the draft computed itself is replaced by the calculator's.
+            claims = [c for c in claims if not uncited_percentages(c, texts)]
+        new_claims = claims + [
+            Claim(text=c.text, citations=c.citations, computed=True) for c in computed
+        ]
+        missing = [
+            p
+            for p in out.parts
+            if not p.answered
+            and p.part.strip()
+            and not any(covers(c.text, p.part) for c in computed)
+        ]
+        gaps = comparison_gaps(question, self._planned_tickers(state), new_claims, context)
+        hint = [p.part.strip() for p in missing] + gaps
+        searches = [(p.search or p.part).strip() for p in missing]
+        trace = (
+            f"complete: {len(computed)} calculation(s)"
+            + (f", {len(notes)} rejected" if notes else "")
+            + (f", missing: {hint}" if hint else "")
+        )
+        update: dict[str, Any] = {
+            "claims": new_claims,
+            "completion_round": rnd,
+            "missing_hint": hint,
+            "llm_calls": calls,
+            "trace": [trace],
+        }
+        if hint:
+            update["sub_queries"] = self._queries_for_gaps(state, searches, gaps)
+        return update
+
+    def _queries_for_gaps(
+        self, state: AgentState, searches: Sequence[str], gaps: Sequence[str]
+    ) -> list[SubQuery]:
+        tickers = self._planned_tickers(state)
+        years = sorted({y for sq in state.get("sub_queries", []) for y in sq["fiscal_years"]})
+        subs: list[SubQuery] = []
+        for gap in gaps:
+            for t in tickers:
+                if gap == f"the figure for {t}":
+                    subs.append(
+                        SubQuery(query=state["question"], tickers=[t], fiscal_years=years, items=[])
+                    )
+        for q in searches:
+            if not q:
+                continue
+            named = [t for t in tickers if t.lower() in q.lower()]
+            for t in named or tickers or [""]:
+                subs.append(
+                    SubQuery(query=q, tickers=[t] if t else [], fiscal_years=years, items=[])
+                )
+        return subs[: self.config.max_sub_queries]
+
+    def route_complete(self, state: AgentState) -> str:
+        first_round = state.get("completion_round", 0) <= 1
+        if first_round and state.get("missing_hint") and state.get("sub_queries"):
+            return "retrieve_more"
+        return "verify"
+
+    def retrieve_more(self, state: AgentState) -> dict[str, Any]:
+        """Targeted text search for the parts a first draft left unanswered."""
+        evidence: list[Evidence] = []
+        trace: list[str] = []
+        for sq in state.get("sub_queries", []):
+            out = self.retrieve(RetrieveTask(sub_query=SubQuery({**sq, "tool": "text"})))
+            evidence.extend(out["evidence"])
+            trace.extend(out["trace"])
+        return {"evidence": evidence, "trace": [f"retrieve_more: {len(evidence)} hits", *trace]}
 
     def verify(self, state: AgentState) -> dict[str, Any]:
         context = self._context(state)
@@ -497,7 +776,12 @@ class ResearchAgent:
         checks: list[ClaimCheck] = []
         to_ask: list[int] = []
         for i, c in enumerate(claims):
-            if not c["citations"] or not set(c["citations"]) <= valid_ids:
+            if c.get("computed"):
+                # Operands were checked against the cited evidence; the arithmetic is exact.
+                checks.append(
+                    ClaimCheck(claim=i, supported=True, reason="calculated from cited figures")
+                )
+            elif not c["citations"] or not set(c["citations"]) <= valid_ids:
                 checks.append(
                     ClaimCheck(claim=i, supported=False, reason="missing/invalid citation")
                 )
@@ -665,7 +949,7 @@ class ResearchAgent:
             answer=state.get("answer", ""),
             claims=state.get("claims", []),
             checks=state.get("checks", []),
-            evidence=select_context(state.get("evidence", []), self.config.max_evidence),
+            evidence=self._context(state),
             pending_review=pending,
             reason=state.get("grade_reason", ""),
             attempts=state.get("attempts", 0),

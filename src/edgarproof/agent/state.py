@@ -45,6 +45,8 @@ class Evidence(TypedDict):
 class Claim(TypedDict):
     text: str
     citations: list[str]
+    #: True for a figure computed by the agent's calculator from cited operands.
+    computed: NotRequired[bool]
 
 
 class ClaimCheck(TypedDict):
@@ -93,6 +95,11 @@ class AgentState(TypedDict, total=False):
     grade_reason: str
     claims: list[Claim]
     missing: list[str]
+    #: node ids of the evidence the claims' E-ids refer to (fixed at synthesis time)
+    context_ids: list[str]
+    #: completeness rounds done, and the parts a first draft left unanswered
+    completion_round: int
+    missing_hint: list[str]
     checks: list[ClaimCheck]
     answer: str
     status: Status
