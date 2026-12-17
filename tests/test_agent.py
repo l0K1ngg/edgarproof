@@ -1107,3 +1107,26 @@ def test_completeness_catches_a_missing_date_in_a_when_and_where_question() -> N
     )
     update = agent.complete(state)
     assert "when (the date)" in update["missing_hint"]
+
+
+def test_completeness_finds_items_that_grew_but_are_not_named() -> None:
+    reply = json.dumps({"parts": [], "calculations": []})
+    agent = ResearchAgent(
+        FakeLLM(script={"TASK: COMPLETE": [reply]}),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025]},
+    )
+    table = (
+        "The following table shows net sales by category for 2025, 2024 and 2023:\n"
+        "2025 Change 2024 Change 2023\nRobots 1,500 20 % 1,250 5 % 1,190\n"
+        "Drones 910 9 % 835 3 % 811\nTotal net sales 2,410 15 % 2,085 4 % 2,001"
+    )
+    state = _complete_state(
+        "Which product categories grew in 2025, and by how much did each of them grow?",
+        [Claim(text="Drones net sales grew by 9% in 2025.", citations=["E1"])],
+        ["EXRB"],
+    )
+    state["evidence"][0]["text"] = table
+    update = agent.complete(state)
+    assert any("Robots" in h for h in update["missing_hint"])

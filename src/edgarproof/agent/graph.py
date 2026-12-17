@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from edgarproof.agent import prompts
 from edgarproof.agent.calc import CalcSpec, EvidenceInfo, OperandSpec, run_calculations
+from edgarproof.agent.enumerate import missing_grown_members
 from edgarproof.agent.metric import answers_count, counted_object
 from edgarproof.agent.parts import (
     change_gap,
@@ -873,6 +874,11 @@ class ResearchAgent:
         change = change_gap(question, draft)
         if change:
             checked.append(change)
+        grown = missing_grown_members(question, draft, [ev["text"] for ev in context])
+        if grown:
+            checked.append(
+                "the other items that grew: " + ", ".join(grown) + " (and how much each grew)"
+            )
         hint = [p.part.strip() for p in missing] + gaps
         hint += [c for c in checked if c not in hint]
         searches = [(p.search or p.part).strip() for p in missing]
