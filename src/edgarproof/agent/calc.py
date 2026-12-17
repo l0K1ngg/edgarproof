@@ -107,6 +107,9 @@ class Calculation:
     a_label: str = ""
     b_label: str = ""
     unit: str = ""
+    #: The operands were put in chronological order (a later than b for "difference").
+    swap: bool = False
+    chronological: bool = False
 
 
 @dataclass(frozen=True)
@@ -136,6 +139,15 @@ def _fmt_amount(x: float, like: Sequence[Operand], unit: str) -> str:
     return f"{dollar}{body}{suffix}"
 
 
+def _chronological_text(
+    label: str, diff: float, amount: str, later: Operand, earlier: Operand
+) -> str:
+    if diff == 0:
+        return f"{label}: unchanged at {later.text}"
+    direction = "increase" if diff > 0 else "decrease"
+    return f"{label}: {direction} of {amount} (from {earlier.text} to {later.text})"
+
+
 def compute(calc: Calculation) -> Outcome | None:
     """Run one calculation; None if it is undefined (division by zero, mixed scales)."""
     a, b = calc.a, calc.b
@@ -148,6 +160,8 @@ def compute(calc: Calculation) -> Outcome | None:
         pct = a.value / b.value * 100
         return Outcome(f"{label}: {pct:.1f}% (calculated as {a.text} / {b.text})", pct, True)
     if calc.op == "change":
+        if calc.swap:
+            a, b = b, a
         diff = b.value - a.value
         if diff == 0:
             return Outcome(f"{label}: unchanged at {b.text}", 0.0, a.percent)
@@ -158,8 +172,13 @@ def compute(calc: Calculation) -> Outcome | None:
             f"{label}: {direction} by {amount}{rel} (from {a.text} to {b.text})", diff, False
         )
     if calc.op == "difference":
+        if calc.swap:
+            # Chronological: the later period minus the earlier one.
+            a, b = b, a
         diff = a.value - b.value
         amount = _fmt_amount(diff, (a, b), calc.unit)
+        if calc.chronological:
+            return Outcome(_chronological_text(label, diff, amount, a, b), diff, False)
         sign = "-" if diff < 0 else ""
         return Outcome(f"{label}: {sign}{amount} (calculated as {a.text} - {b.text})", diff, False)
     # op == "compare"
@@ -283,10 +302,135 @@ def _period_conflict(a: tuple[EvidenceInfo, str], b: tuple[EvidenceInfo, str]) -
     return None
 
 
+_PCT_CHANGE = re.compile(
+    r"\b(?:percent(?:age)?\s+(?:change|increase|decrease|growth)|growth(?:\s+rate)?|"
+    r"change|increase[ds]?|decrease[ds]?|grew|growth)\b",
+    re.I,
+)
+_ASKS = {
+    "ratio": re.compile(
+        r"\b(?:ratio|margins?|share|percent(?:age)?|proportion|portion|fraction|"
+        r"how\s+(?:large|much)\s+(?:a|of)|relative\s+to|as\s+a\s+(?:percent\w*|share))\b|%",
+        re.I,
+    ),
+    "change": re.compile(
+        r"\b(?:chang\w*|grow\w*|grew|increas\w*|decreas\w*|declin\w*|fell|fall|"
+        r"drop\w*|rose|rise|risen|evolv\w*|trend\w*|difference|more|less|reduc\w*)\b",
+        re.I,
+    ),
+    "compare": re.compile(
+        r"\b(?:which|compar\w*|versus|vs|higher|lower|larger|smaller|more|less|faster|"
+        r"slower|bigger|greater|exceed\w*|or)\b",
+        re.I,
+    ),
+}
+_ASKS["difference"] = _ASKS["change"]
+
+
+def question_asks_for(op: str, question: str) -> bool:
+    """True if the question asks for this kind of calculation (or no question is given)."""
+    if not question.strip():
+        return True
+    pattern = _ASKS.get(op)
+    return True if pattern is None else bool(pattern.search(question))
+
+
+def _operand_year(label: str, info: tuple[EvidenceInfo, str] | None) -> int | None:
+    """The period an operand belongs to: a year in its label, else a fact's fiscal year."""
+    years = years_in(label)
+    if len(years) == 1:
+        return next(iter(years))
+    if info is not None and info[0].fiscal_year is not None:
+        return info[0].fiscal_year
+    return None
+
+
+_SENTENCE = re.compile(r"[^.;\n]*[.;\n]?|[^.;\n]+$")
+
+
+def _passage_year(operand: Operand, text: str) -> int | None:
+    """The single year in the sentence of a passage that holds the operand, if exactly one."""
+    found: set[int] = set()
+    for sentence in re.split(r"(?<=[.;])\s+|\n+", text):
+        if sentence.strip() and appears_in(operand, sentence):
+            years = years_in(sentence)
+            if len(years) != 1:
+                return None
+            found |= years
+    return next(iter(found)) if len(found) == 1 else None
+
+
+def _ratio_label(label: str) -> str:
+    """A ratio is a share of the denominator, not a change: do not call it a change."""
+    if _PCT_CHANGE.search(label):
+        cleaned = _PCT_CHANGE.sub("", label)
+        cleaned = re.sub(r"\s{2,}", " ", cleaned).strip(" ,:-")
+        return f"{cleaned} (ratio, not a change)" if cleaned else "ratio (not a change)"
+    return label
+
+
+def _chronological_order(
+    spec: CalcSpec,
+    operands: Sequence[Operand],
+    infos: Sequence[tuple[EvidenceInfo, str] | None],
+) -> tuple[bool, bool]:
+    """(swap operands?, periods known and different?) for change and difference."""
+    if spec.op not in ("change", "difference"):
+        return False, False
+    years = []
+    for side, operand, info in zip((spec.a, spec.b), operands, infos, strict=True):
+        year = _operand_year(side.label, info)
+        if info is not None and not years_in(side.label):
+            year = _passage_year(operand, info[0].text) or year
+        years.append(year)
+    ya, yb = years
+    if ya is None or yb is None or ya == yb:
+        return False, False
+    # "change": a is the earlier period, b the later; "difference": a - b is later minus earlier.
+    swap = (spec.op == "change" and ya > yb) or (spec.op == "difference" and ya < yb)
+    return swap, True
+
+
+def _resolve_operands(
+    cid: str,
+    spec: CalcSpec,
+    evidence_text: Mapping[str, str | EvidenceInfo],
+    results: Mapping[str, tuple[Outcome, list[str]]],
+    notes: list[str],
+) -> tuple[list[Operand], list[str], list[tuple[EvidenceInfo, str] | None]] | None:
+    """Parse both operands and check each appears in its cited evidence; None if not."""
+    operands: list[Operand] = []
+    cites: list[str] = []
+    infos: list[tuple[EvidenceInfo, str] | None] = []
+    for side in (spec.a, spec.b):
+        src = side.source.strip().upper()
+        if src in results:
+            prev, prev_cites = results[src]
+            operands.append(_from_result(prev))
+            cites.extend(prev_cites)
+            infos.append(None)
+            continue
+        parsed = parse_operand(side.value)
+        if parsed is None or src not in evidence_text:
+            notes.append(f"{cid}: operand {side.value!r} has no valid source {side.source!r}")
+            break
+        info = _info(evidence_text[src])
+        if not appears_in(parsed, info.text):
+            notes.append(f"{cid}: {side.value!r} does not appear in {src}")
+            break
+        operands.append(parsed)
+        cites.append(src)
+        infos.append((info, side.label))
+    if len(operands) != 2:
+        return None
+    return operands, cites, infos
+
+
 def run_calculations(
     specs: Iterable[CalcSpec],
     evidence_text: Mapping[str, str | EvidenceInfo],
     limit: int = 6,
+    question: str = "",
 ) -> tuple[list[CalcClaim], list[str]]:
     """Validate and run calculation requests.
 
@@ -305,30 +449,10 @@ def run_calculations(
         if spec.op not in OPS:
             notes.append(f"{cid}: unknown operation {spec.op!r}")
             continue
-        operands: list[Operand] = []
-        cites: list[str] = []
-        infos: list[tuple[EvidenceInfo, str] | None] = []
-        for side in (spec.a, spec.b):
-            src = side.source.strip().upper()
-            if src in results:
-                prev, prev_cites = results[src]
-                operands.append(_from_result(prev))
-                cites.extend(prev_cites)
-                infos.append(None)
-                continue
-            parsed = parse_operand(side.value)
-            if parsed is None or src not in evidence_text:
-                notes.append(f"{cid}: operand {side.value!r} has no valid source {side.source!r}")
-                break
-            info = _info(evidence_text[src])
-            if not appears_in(parsed, info.text):
-                notes.append(f"{cid}: {side.value!r} does not appear in {src}")
-                break
-            operands.append(parsed)
-            cites.append(src)
-            infos.append((info, side.label))
-        if len(operands) != 2:
+        resolved = _resolve_operands(cid, spec, evidence_text, results, notes)
+        if resolved is None:
             continue
+        operands, cites, infos = resolved
         if spec.op == "ratio" and infos[0] is not None and infos[1] is not None:
             problem = _period_conflict(infos[0], infos[1])
             if problem:
@@ -338,9 +462,18 @@ def run_calculations(
                     continue
                 cites[1] = fixed
                 infos[1] = (_info(evidence_text[fixed]), spec.b.label)
+        if not question_asks_for(spec.op, question):
+            notes.append(f"{cid}: {spec.op} not requested by the question")
+            continue
+        label = spec.label
+        swap, chronological = _chronological_order(spec, operands, infos)
+        if spec.op == "ratio":
+            label = _ratio_label(label)
         calc = Calculation(
             op=spec.op,  # narrowed by the OPS check above
-            label=spec.label,
+            label=label,
+            swap=swap,
+            chronological=chronological,
             a=operands[0],
             b=operands[1],
             a_label=spec.a.label,

@@ -197,3 +197,134 @@ def test_compare_across_companies_is_still_allowed() -> None:
         RATIO_EVIDENCE,
     )
     assert notes == [] and "higher than" in claims[0].text
+
+
+# --- chronological order, labels and relevance of injected calculations ------------------
+CHANGE_EVIDENCE = {
+    "E1": "The company had approximately 13,000 full-time employees as of December 31, 2023.",
+    "E2": "The company had approximately 14,000 full-time employees as of December 31, 2024.",
+    "E3": "Loss from operations was $17,729 million in 2024 and $16,120 million in 2023.",
+}
+HOW_CHANGED = "How did the company's full-time employee count change from 2023 to 2024?"
+
+
+def test_difference_across_periods_is_later_minus_earlier() -> None:
+    # operands given newest first, as a model may do
+    claims, notes = run_calculations(
+        [_spec("difference", "13,000", "E1", "14,000", "E2", label="Change from 2023 to 2024")],
+        CHANGE_EVIDENCE,
+        question=HOW_CHANGED,
+    )
+    assert notes == []
+    assert "increase of 1,000" in claims[0].text
+    assert "-1,000" not in claims[0].text
+    assert "from 13,000 to 14,000" in claims[0].text
+
+
+def test_difference_across_periods_reports_a_decrease() -> None:
+    evidence = {
+        "E1": "The company had approximately 14,000 full-time employees as of December 31, 2023.",
+        "E2": "The company had approximately 13,000 full-time employees as of December 31, 2024.",
+    }
+    claims, _ = run_calculations(
+        [_spec("difference", "14,000", "E1", "13,000", "E2", label="Change")],
+        evidence,
+        question=HOW_CHANGED,
+    )
+    assert "decrease of 1,000" in claims[0].text
+    assert "from 14,000 to 13,000" in claims[0].text
+
+
+def test_change_operands_given_newest_first_are_reordered() -> None:
+    claims, _ = run_calculations(
+        [_spec("change", "14,000", "E2", "13,000", "E1", label="Employee change")],
+        CHANGE_EVIDENCE,
+        question=HOW_CHANGED,
+    )
+    assert "increased by 1,000" in claims[0].text
+    assert "from 13,000 to 14,000" in claims[0].text
+
+
+def test_operand_years_in_labels_set_the_order() -> None:
+    claims, _ = run_calculations(
+        [
+            _spec(
+                "difference",
+                "13,000",
+                "E1",
+                "14,000",
+                "E2",
+                label="Change",
+                la="2023",
+                lb="2024",
+            )
+        ],
+        {"E1": "employees 13,000 and 14,000", "E2": "employees 13,000 and 14,000"},
+        question=HOW_CHANGED,
+    )
+    assert "increase of 1,000" in claims[0].text
+
+
+def test_difference_without_periods_keeps_the_given_order() -> None:
+    claims, _ = run_calculations(
+        [_spec("difference", "9,000", "E2", "4,800", "E1", label="Difference in revenue")],
+        EVIDENCE,
+        question="What is the difference in revenue?",
+    )
+    assert "calculated as 9,000 - 4,800" in claims[0].text
+
+
+def test_ratio_is_not_labelled_as_a_percentage_change() -> None:
+    claims, _ = run_calculations(
+        [
+            _spec(
+                "ratio",
+                "16,120",
+                "E3",
+                "17,729",
+                "E3",
+                label="Percentage change in operating loss from 2023 to 2024",
+            )
+        ],
+        CHANGE_EVIDENCE,
+        question="What was the operating loss as a percentage of revenue?",
+    )
+    assert len(claims) == 1
+    assert "90.9%" in claims[0].text
+    assert not claims[0].text.lower().startswith("percentage change")
+    assert "ratio, not a change" in claims[0].text
+
+
+def test_ratio_not_asked_by_the_question_is_not_injected() -> None:
+    claims, notes = run_calculations(
+        [_spec("ratio", "16,120", "E3", "17,729", "E3", label="Percentage change")],
+        CHANGE_EVIDENCE,
+        question="How did the operating loss change in 2024?",
+    )
+    assert claims == []
+    assert notes and "not requested" in notes[0]
+
+
+def test_change_not_asked_by_the_question_is_not_injected() -> None:
+    claims, notes = run_calculations(
+        [_spec("change", "13,000", "E1", "14,000", "E2", label="Change")],
+        CHANGE_EVIDENCE,
+        question="How many full-time employees did the company have at the end of 2024?",
+    )
+    assert claims == []
+    assert notes and "not requested" in notes[0]
+
+
+def test_calculations_asked_by_the_question_are_kept() -> None:
+    claims, _ = run_calculations(
+        [_spec("change", "13,000", "E1", "14,000", "E2", label="Change")],
+        CHANGE_EVIDENCE,
+        question=HOW_CHANGED,
+    )
+    assert len(claims) == 1
+    claims, _ = run_calculations(
+        [_spec("ratio", "1,200", "E1", "4,800", "E1", label="ACME operating margin")],
+        EVIDENCE,
+        question="What was ACME's operating margin?",
+    )
+    assert len(claims) == 1

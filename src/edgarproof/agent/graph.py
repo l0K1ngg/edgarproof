@@ -35,6 +35,11 @@ from pydantic import BaseModel, Field
 from edgarproof.agent import prompts
 from edgarproof.agent.calc import CalcSpec, EvidenceInfo, OperandSpec, run_calculations
 from edgarproof.agent.metric import answers_count, counted_object
+from edgarproof.agent.parts import (
+    change_gap,
+    comparison_company_gaps,
+    missing_question_parts,
+)
 from edgarproof.agent.result import RunResult, RunStats
 from edgarproof.agent.state import (
     AgentState,
@@ -835,7 +840,9 @@ class ResearchAgent:
             )
             for i, ev in enumerate(context)
         }
-        computed, notes = run_calculations([c.to_spec() for c in out.calculations], texts)
+        computed, notes = run_calculations(
+            [c.to_spec() for c in out.calculations], texts, question=question
+        )
         if computed:
             # A figure the draft computed itself is replaced by the calculator's.
             claims = [
@@ -854,8 +861,22 @@ class ResearchAgent:
             and not any(covers(c.text, p.part) for c in computed)
         ]
         gaps = comparison_gaps(question, self._planned_tickers(state), new_claims, context)
+        draft = compose_answer(new_claims)
+        by_id = {evidence_id(i): ev for i, ev in enumerate(context)}
+        cited = {by_id[c]["ticker"] for cl in new_claims for c in cl["citations"] if c in by_id}
+        # Deterministic checks: parts the question itself names that the draft leaves out,
+        # even if the model's own part list marks them answered.
+        checked = missing_question_parts(question, draft)
+        checked += comparison_company_gaps(
+            question, self.corpus, COMPANY_ALIASES, [c["text"] for c in new_claims], cited
+        )
+        change = change_gap(question, draft)
+        if change:
+            checked.append(change)
         hint = [p.part.strip() for p in missing] + gaps
+        hint += [c for c in checked if c not in hint]
         searches = [(p.search or p.part).strip() for p in missing]
+        searches += [f"{question} {c}" for c in checked]
         trace = (
             f"complete: {len(computed)} calculation(s)"
             + (f", {len(notes)} rejected" if notes else "")

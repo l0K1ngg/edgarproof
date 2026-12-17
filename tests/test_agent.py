@@ -1065,3 +1065,45 @@ def test_real_count_answer_is_kept(populated: Ingestor, embed: HashEmbedding) ->
     )
     out = agent.invoke("How many employees did EXRB have in 2025?")
     assert out.status == "answered"
+
+
+def test_completeness_catches_a_part_the_model_marked_answered() -> None:
+    # the model says every part is answered, but the draft leaves out the second clause
+    reply = json.dumps(
+        {
+            "parts": [{"part": "employees", "answered": True}],
+            "calculations": [],
+        }
+    )
+    agent = ResearchAgent(
+        FakeLLM(script={"TASK: COMPLETE": [reply]}),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025]},
+    )
+    claims = [Claim(text="EXRB had 2,410 employees at the end of 2025.", citations=["E1"])]
+    state = _complete_state(
+        "How many employees did EXRB have at the end of 2025, and how much did its "
+        "services revenue grow that year?",
+        claims,
+        ["EXRB"],
+    )
+    update = agent.complete(state)
+    assert any("services revenue grow" in h for h in update["missing_hint"])
+    assert agent.route_complete({**state, **update}) == "retrieve_more"  # type: ignore[typeddict-item]
+
+
+def test_completeness_catches_a_missing_date_in_a_when_and_where_question() -> None:
+    reply = json.dumps({"parts": [], "calculations": []})
+    agent = ResearchAgent(
+        FakeLLM(script={"TASK: COMPLETE": [reply]}),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025]},
+    )
+    claims = [Claim(text="The trial begins in the district court of Example.", citations=["E1"])]
+    state = _complete_state(
+        "When and where is the first trial against EXRB scheduled to begin?", claims, ["EXRB"]
+    )
+    update = agent.complete(state)
+    assert "when (the date)" in update["missing_hint"]
