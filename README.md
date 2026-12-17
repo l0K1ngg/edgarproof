@@ -4,7 +4,12 @@
 
 **Auditable agentic RAG over SEC 10-K filings: every claim is verified and cites an exact character span.**
 
+Ask a question about a 10-K and get an answer whose claims are checked against the filing, with numbers
+taken from the filer's own XBRL data, or an abstention when the filings do not support one.
+Ingestion and retrieval run locally on CPU; the agent works with any OpenAI-compatible LLM, including local models.
+
 [![CI](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/l0K1ngg/edgarproof)](https://github.com/l0K1ngg/edgarproof/releases)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-informational)
@@ -12,13 +17,22 @@
 
 English | [简体中文](README_zh.md)
 
-<img src="docs/assets/ask.gif" alt="edgarproof ask: a numeric question answered from XBRL facts, then a text question answered with span citations" width="760">
+<img src="docs/demo.gif" alt="edgarproof ask: a text question answered with character-span citations, then a false-premise question that the agent declines" width="760">
 
-<sub>Real run on a laptop-class CPU with a local 4B model, no API key: an exact number from XBRL facts, then a cited text answer.</sub>
+<sub>Real run with a local 4B model on CPU, playback sped up: a cited answer with character spans, then an abstention on a false-premise question.</sub>
 
-<img src="docs/assets/search-demo.svg" alt="edgarproof search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
+**Quickstart**
 
-<sub>Real output of <code>edgarproof search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
+```bash
+git clone https://github.com/l0K1ngg/edgarproof && cd edgarproof && uv sync
+export EDGARPROOF_SEC_USER_AGENT="<your name> <your email>"   # required by the SEC
+uv run edgarproof ingest AAPL --years 1 && uv run edgarproof search "What are Apple's main products?" -k 3
+```
+
+Evaluation with a local Qwen3-4B model (Q4_K_M, CPU): **45/50** on a 50-question main sample (v7) and
+**23/28** on a 28-question hard set (hard_v4), by per-question audit. The audit was done by an AI agent,
+not a human, and the hard set was written by an AI agent. The local judge and a strict re-judge give
+44/50 and 21/28. [Details](#generation-results-local-small-model-baseline).
 
 </div>
 
@@ -383,6 +397,10 @@ purchase consideration), hm10 (missing Data Center revenue) and hc13 (abstained)
 
 Recorded with the same local model ([asciicast](docs/assets/ask.cast)): a numeric question answered from XBRL facts in about 29 s, then a text question answered from retrieved spans in about 73 s.
 
+<img src="docs/assets/search-demo.svg" alt="edgarproof search output: two MSFT FY2025 Item 7 passages with character-span citations" width="760">
+
+<sub>Real output of <code>edgarproof search</code> on the indexed corpus: each hit cites ticker, fiscal year, Item and a character span into the saved filing.</sub>
+
 <img src="docs/assets/ask.gif" alt="edgarproof ask: a numeric question answered from XBRL facts, then a text question answered with span citations" width="760">
 
 ## Quickstart (about 5 minutes)
@@ -543,7 +561,7 @@ and [the embedded LanceDB vector store](docs/adr/0002-vector-store.md).
 - [ ] **M4.5: Generation baseline.** `edgarproof eval generation` with small and large LLMs (accuracy, abstention, citation hit, cost, latency), facts tool on vs off; planner filter-extraction tuning
 - [ ] **M5: GraphRAG.** `PropertyGraphIndex` for entities and relations, a graph retriever as an agent tool, compared against LightRAG and GraphRAG on multi-hop questions
 - [ ] **M6: Larger and harder eval.** Second annotator, Item 7A and multi-year numeric questions, restatements, prompt-injection test set
-- [ ] **M7: Full ablation report and v0.1 release**
+- [x] **M7: v0.1.0 release** (2026-12-18). The full ablation report with larger models is still to do.
 
 ## Related work
 

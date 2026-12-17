@@ -4,6 +4,11 @@
 
 **面向 SEC 10-K 财报的可审计 Agentic RAG：每一条结论都经过校验，并引用到原文的精确字符区间。**
 
+针对 10-K 年报提问，回答中的每条结论都对照财报原文校验过，数字取自申报方自己的 XBRL 数据；
+财报没有依据时会拒答。摄取和检索可在本地 CPU 上运行，Agent 支持任意 OpenAI 兼容的大模型，包括本地模型。
+
+[![CI](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/l0K1ngg/edgarproof/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/l0K1ngg/edgarproof)](https://github.com/l0K1ngg/edgarproof/releases)
 ![Python](https://img.shields.io/badge/python-3.10%E2%80%933.13-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 ![mypy strict](https://img.shields.io/badge/mypy-strict-informational)
@@ -11,13 +16,21 @@
 
 [English](README.md) | 简体中文
 
-<img src="docs/assets/ask.gif" alt="edgarproof ask：先用 XBRL 数据回答数值题，再回答带区间引用的文本题" width="760">
+<img src="docs/demo.gif" alt="edgarproof ask：先给出带字符区间引用的回答，再对前提错误的问题拒答" width="760">
 
-<sub>在普通 CPU 上用本地 4B 模型真实运行，不需要 API Key：先给出 XBRL 精确数值，再给出带引用的文本答案。</sub>
+<sub>在 CPU 上用本地 4B 模型真实运行，播放已加速：先是带字符区间引用的回答，然后是对前提错误问题的拒答。</sub>
 
-<img src="docs/assets/search-demo.svg" alt="edgarproof search 的真实输出：两段 MSFT FY2025 Item 7 原文，附字符区间引用" width="760">
+**快速开始**
 
-<sub>在已建索引上运行 <code>edgarproof search</code> 的真实输出：每条结果都标注公司、财年、Item 以及在原文中的字符区间。</sub>
+```bash
+git clone https://github.com/l0K1ngg/edgarproof && cd edgarproof && uv sync
+export EDGARPROOF_SEC_USER_AGENT="<你的姓名> <你的邮箱>"   # SEC 要求提供真实联系方式
+uv run edgarproof ingest AAPL --years 1 && uv run edgarproof search "What are Apple's main products?" -k 3
+```
+
+本地 Qwen3-4B 模型（Q4_K_M，CPU）评测：50 题主样本 **45/50**（v7），28 题更难数据集 **23/28**（hard_v4），
+均为逐题审核结果。逐题审核由 AI 代理完成，不是人工；更难数据集也由 AI 代理编写。
+本地 judge 和严格复评分别为 44/50 和 21/28。[详情](#生成评测本地小模型基线)。
 
 </div>
 
@@ -248,6 +261,10 @@ EdgarProof 围绕四个原则构建：
 
 同一个本地模型录制（[asciicast](docs/assets/ask.cast)）：数值题由 XBRL 数据回答约 29 秒，文本题由检索到的原文区间回答约 73 秒。
 
+<img src="docs/assets/search-demo.svg" alt="edgarproof search 的真实输出：两段 MSFT FY2025 Item 7 原文，附字符区间引用" width="760">
+
+<sub>在已建索引上运行 <code>edgarproof search</code> 的真实输出：每条结果都标注公司、财年、Item 以及在原文中的字符区间。</sub>
+
 <img src="docs/assets/ask.gif" alt="edgarproof ask：先回答一道数值题，再回答一道带区间引用的文本题" width="760">
 
 ## 快速开始（约 5 分钟）
@@ -358,7 +375,7 @@ flowchart TD
 - [ ] **M4.5：生成端基线。** 用大小不同的模型跑 `edgarproof eval generation`（准确率、拒答、引用命中、成本、延迟），对比开启/关闭财务数据工具；优化规划器的过滤条件提取
 - [ ] **M5：GraphRAG。** 用 `PropertyGraphIndex` 构建实体关系图，作为 Agent 工具，在多跳问题上与 LightRAG、GraphRAG 对比
 - [ ] **M6：更大更难的评测集。** 第二位标注者、Item 7A 与跨年数值题、数值重述、提示词注入测试集
-- [ ] **M7：完整消融报告与 v0.1 发布**
+- [x] **M7：v0.1.0 发布**（2026-12-18）。包含更大模型的完整消融报告仍待完成。
 
 ## 参与贡献
 

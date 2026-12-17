@@ -4,6 +4,15 @@ All notable changes to this project are documented here. Format: [Keep a Changel
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
+First tagged release.
+
+- Generation evaluation on the local Qwen3-4B-Instruct-2507 (Q4_K_M) model, audited question by question
+  by an AI agent (not a human): main sample 45/50 (v7; local judge 44/50, strict re-judge 44/50);
+  hard set 23/28 (hard_v4; local judge 21/28, strict re-judge 21/28). The hard set was written by an AI agent.
+- README: demo GIF at the top (`docs/demo.gif`), short quickstart, CI badge in the Chinese README.
+
 ### Added
 - Hard-set generation run on the local model with a per-question audit (AI agent, not a human):
   audited 20/28, judge and strict re-judge 18/28.
