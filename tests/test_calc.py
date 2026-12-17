@@ -118,3 +118,82 @@ def test_invalid_requests_are_rejected_not_guessed() -> None:
     claims, notes = run_calculations(specs, evidence)
     assert claims == []
     assert len(notes) == 5
+
+
+# --- ratio operands must belong to the same company and period ----------------------------
+from edgarproof.agent.calc import EvidenceInfo  # noqa: E402
+
+RATIO_EVIDENCE = {
+    "E1": EvidenceInfo(
+        "Operating income 158,063 133,050", ticker="AAA", fiscal_year=2026, concept="op"
+    ),
+    "E2": EvidenceInfo(
+        "Total net sales 478,834 416,161", ticker="AAA", fiscal_year=2026, concept="rev"
+    ),
+    "E3": EvidenceInfo(
+        "Operating income 155,237 128,528", ticker="BBB", fiscal_year=2026, concept="op"
+    ),
+    "E4": EvidenceInfo(
+        "Total revenue 331,839 281,724", ticker="BBB", fiscal_year=2026, concept="rev"
+    ),
+}
+
+
+def test_ratio_with_operands_from_different_companies_is_refused() -> None:
+    claims, notes = run_calculations(
+        [_spec("ratio", "155,237", "E3", "478,834", "E2", label="BBB operating margin")],
+        RATIO_EVIDENCE,
+    )
+    assert claims == []
+    assert len(notes) == 1 and "different companies" in notes[0]
+
+
+def test_ratio_denominator_is_repicked_from_the_numerator_company() -> None:
+    evidence = {
+        **RATIO_EVIDENCE,
+        # the denominator figure is also present in BBB's own passage
+        "E5": EvidenceInfo("Total revenue 478,834 and 331,839", ticker="BBB", fiscal_year=2026),
+    }
+    claims, notes = run_calculations(
+        [_spec("ratio", "155,237", "E3", "478,834", "E2", label="BBB margin")], evidence
+    )
+    # E2 (AAA) holds 478,834, which also occurs in BBB's E5: the denominator is re-picked.
+    assert notes == []
+    assert claims[0].citations == ["E3", "E5"]
+
+
+def test_ratio_within_one_company_is_kept() -> None:
+    claims, notes = run_calculations(
+        [_spec("ratio", "155,237", "E3", "331,839", "E4", label="BBB operating margin")],
+        RATIO_EVIDENCE,
+    )
+    assert notes == []
+    assert claims[0].text.startswith("BBB operating margin: 46.8%")
+
+
+def test_ratio_of_facts_from_different_fiscal_years_is_refused() -> None:
+    evidence = {
+        "E1": EvidenceInfo("Operating income 1,200", ticker="AAA", fiscal_year=2026, concept="op"),
+        "E2": EvidenceInfo("Revenue 4,000", ticker="AAA", fiscal_year=2024, concept="rev"),
+    }
+    claims, notes = run_calculations([_spec("ratio", "1,200", "E1", "4,000", "E2")], evidence)
+    assert claims == []
+    assert "different fiscal years" in notes[0]
+
+
+def test_ratio_of_text_passages_from_different_filings_is_allowed() -> None:
+    # A prior-year column lives in a later filing, so filing years alone do not decide.
+    evidence = {
+        "E1": EvidenceInfo("Operating income 1,200", ticker="AAA"),
+        "E2": EvidenceInfo("Revenue 4,800", ticker="AAA"),
+    }
+    claims, notes = run_calculations([_spec("ratio", "1,200", "E1", "4,800", "E2")], evidence)
+    assert notes == [] and claims[0].text.startswith("x: 25.0%")
+
+
+def test_compare_across_companies_is_still_allowed() -> None:
+    claims, notes = run_calculations(
+        [_spec("compare", "158,063", "E1", "155,237", "E3", la="AAA", lb="BBB")],
+        RATIO_EVIDENCE,
+    )
+    assert notes == [] and "higher than" in claims[0].text

@@ -33,7 +33,7 @@ from llama_index.core.llms.llm import LLM
 from pydantic import BaseModel, Field
 
 from edgarproof.agent import prompts
-from edgarproof.agent.calc import CalcSpec, OperandSpec, run_calculations
+from edgarproof.agent.calc import CalcSpec, EvidenceInfo, OperandSpec, run_calculations
 from edgarproof.agent.result import RunResult, RunStats
 from edgarproof.agent.state import (
     AgentState,
@@ -375,6 +375,117 @@ def comparison_gaps(
     return gaps
 
 
+#: Capitalised words that start or join names but are not companies by themselves.
+#: Common company names for tickers, used only to recognise a company the question names.
+#: A ticker missing here is still recognised by its evidence text.
+COMPANY_ALIASES: dict[str, tuple[str, ...]] = {
+    "AAPL": ("apple",),
+    "MSFT": ("microsoft",),
+    "NVDA": ("nvidia",),
+    "AMZN": ("amazon",),
+    "GOOGL": ("alphabet", "google"),
+    "GOOG": ("alphabet", "google"),
+    "META": ("meta", "facebook"),
+    "TSLA": ("tesla",),
+    "NFLX": ("netflix",),
+    "AMD": ("amd", "advanced micro devices"),
+    "KO": ("coca cola", "coca-cola"),
+    "PEP": ("pepsico", "pepsi"),
+    "JNJ": ("johnson johnson", "johnson"),
+    "PFE": ("pfizer",),
+    "CVX": ("chevron",),
+    "WMT": ("walmart",),
+    "COST": ("costco",),
+    "NKE": ("nike",),
+    "DIS": ("disney", "walt disney"),
+    "INTC": ("intel",),
+    "ORCL": ("oracle",),
+}
+
+#: Capitalised words that are not part of a company name.
+_NAME_STOP = {
+    "what", "which", "how", "who", "when", "where", "why", "did", "does", "do", "was", "were",
+    "is", "are", "the", "in", "on", "of", "for", "and", "or", "a", "an", "item", "form",
+    "fiscal", "fy", "january", "february", "march", "april", "may", "june", "july", "august",
+    "september", "october", "november", "december", "year", "ended", "according", "compare",
+    "compared", "between", "total", "its", "by", "to", "from", "at", "as", "with", "than",
+    "much", "many", "if", "during", "after", "before", "about", "over", "per", "sec", "gaap",
+    "us", "u.s.", "united", "states", "10-k", "annual", "report", "company", "companies",
+    "approximately", "within", "u.s", "u.k", "uk", "eu",
+}  # fmt: skip
+_POSS = re.compile(r"(?:'s|\u2019s)$")
+
+
+def _norm_name(text: str) -> str:
+    text = _POSS.sub("", text.lower().replace("\u2019", "'"))
+    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+
+
+def _company_keys(tickers: set[str]) -> set[str]:
+    keys: set[str] = set()
+    for t in tickers:
+        keys.add(_norm_name(t))
+        keys.update(_norm_name(a) for a in COMPANY_ALIASES.get(t.upper(), ()))
+    return {k for k in keys if k}
+
+
+def _is_known_company(phrase: str, keys: set[str]) -> bool:
+    """The phrase is a known company, or a known company followed by a segment or other words."""
+    n = _norm_name(phrase)
+    if not n:
+        return True
+    if n in keys:
+        return True
+    return any(n.startswith(k + " ") for k in keys)
+
+
+_COMPARISON = re.compile(r"\b(or|versus|vs|compare[ds]?|between)\b", re.I)
+_CAP_PHRASE = re.compile(
+    r"\b[A-Z][\w.'\u2019-]*(?:\s+(?:&|Dr\.?)\s+[A-Z][\w.'\u2019-]*|\s+[A-Z][\w.'\u2019-]*)*"
+)
+
+
+def missing_named_entities(
+    question: str,
+    corpus: dict[str, list[int]],
+    evidence_tickers: set[str],
+    evidence_text: str,
+) -> list[str]:
+    """Companies a comparison question names that are not in the corpus or the evidence.
+
+    Only comparison questions ("X or Y", "versus") are checked: there a company without
+    data makes the comparison impossible. A phrase counts as known if it starts with a
+    corpus company's name or ticker, or if it occurs in the retrieved evidence.
+    """
+    if not _COMPARISON.search(question):
+        return []
+    keys = _company_keys({t.upper() for t in corpus} | {t.upper() for t in evidence_tickers})
+    haystack = " " + _norm_name(evidence_text) + " "
+    if re.search(r"\b(segments?|divisions?|product lines?|categor(?:y|ies))\b", question, re.I):
+        return []
+    missing: list[str] = []
+    for m in _CAP_PHRASE.finditer(question):
+        phrase = m.group(0).strip(" ,;:?")
+        if re.fullmatch(r"(?:[A-Z]\.){2,}", phrase):
+            continue  # an abbreviation such as U.S.
+        words = phrase.split()
+        while words and _norm_name(words[0]) in _NAME_STOP:
+            words.pop(0)
+        while words and _norm_name(words[-1]) in _NAME_STOP | {"and", "or"}:
+            words.pop()
+        phrase = " ".join(words)
+        n = _norm_name(phrase)
+        if len(n) < 3 or n in _NAME_STOP or re.fullmatch(r"(fy )?\d{4}", n):
+            continue
+        if _is_known_company(phrase, keys):
+            continue
+        if f" {n} " in haystack:
+            continue
+        if phrase not in missing:
+            missing.append(phrase)
+    return missing
+
+
 def normalize_plan(subs: Sequence[SubQuery], question: str, max_sub: int) -> list[SubQuery]:
     """Make a planner's output robust, whatever model wrote it.
 
@@ -590,8 +701,10 @@ class ResearchAgent:
             return "synthesize"
         if state.get("attempts", 0) < self.config.max_attempts:
             return "rewrite"
-        if state.get("evidence") and reason_quotes_evidence(
-            state.get("grade_reason", ""), self._evidence_text(state)
+        if (
+            state.get("evidence")
+            and reason_quotes_evidence(state.get("grade_reason", ""), self._evidence_text(state))
+            and not self.missing_entities(state)
         ):
             # The grader's own reason quotes figures from the evidence: attempt a partial
             # answer instead of abstaining outright.
@@ -620,8 +733,10 @@ class ResearchAgent:
             )
         out, calls = self._synthesize(state["question"], evidence_text, hint)
         trace: list[str] = []
-        if (not out.answerable or not out.claims) and reason_quotes_evidence(
-            out.reason, evidence_text
+        if (
+            (not out.answerable or not out.claims)
+            and reason_quotes_evidence(out.reason, evidence_text)
+            and not self.missing_entities(state, context)
         ):
             # The refusal itself quotes figures from the evidence: try a partial answer.
             retry_hint = hint + prompts.RETRY_PARTIAL.format(reason=out.reason[:500])
@@ -664,6 +779,19 @@ class ResearchAgent:
     def route_synthesis(self, state: AgentState) -> str:
         return "complete" if state.get("claims") else "abstain"
 
+    def missing_entities(
+        self, state: AgentState, context: Sequence[Evidence] | None = None
+    ) -> list[str]:
+        """Companies the question names that are not in the corpus and not in the evidence.
+
+        A comparison with such a company cannot be answered, so an abstention stays one.
+        """
+        evidence = state.get("evidence", []) if context is None else context
+        tickers = {ev["ticker"] for ev in state.get("evidence", [])}
+        return missing_named_entities(
+            state["question"], self.corpus, tickers, " ".join(ev["text"] for ev in evidence)
+        )
+
     def _planned_tickers(self, state: AgentState) -> list[str]:
         known = {t.upper() for t in self.corpus}
         seen: list[str] = []
@@ -697,11 +825,23 @@ class ResearchAgent:
                 "llm_calls": 2,
                 "trace": ["complete: no valid reply, draft kept"],
             }
-        texts = {evidence_id(i): ev["text"] for i, ev in enumerate(context)}
+        texts = {
+            evidence_id(i): EvidenceInfo(
+                text=ev["text"],
+                ticker=ev["ticker"],
+                fiscal_year=ev["fiscal_year"] if ev.get("kind") == "fact" else None,
+                concept=ev["item"] if ev.get("kind") == "fact" else "",
+            )
+            for i, ev in enumerate(context)
+        }
         computed, notes = run_calculations([c.to_spec() for c in out.calculations], texts)
         if computed:
             # A figure the draft computed itself is replaced by the calculator's.
-            claims = [c for c in claims if not uncited_percentages(c, texts)]
+            claims = [
+                c
+                for c in claims
+                if not uncited_percentages(c, {k: v.text for k, v in texts.items()})
+            ]
         new_claims = claims + [
             Claim(text=c.text, citations=c.citations, computed=True) for c in computed
         ]

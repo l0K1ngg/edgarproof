@@ -202,18 +202,100 @@ class CalcClaim:
     citations: list[str]
 
 
+def _repick_denominator(
+    denominator: Operand,
+    numerator: EvidenceInfo,
+    evidence_text: Mapping[str, str | EvidenceInfo],
+) -> str | None:
+    """An evidence id of the numerator's company (and fiscal year, for facts) that holds
+    the denominator's number, or None."""
+    if not numerator.ticker:
+        return None
+    for eid, value in evidence_text.items():
+        info = _info(value)
+        if info.ticker.upper() != numerator.ticker.upper():
+            continue
+        if (
+            numerator.fiscal_year is not None
+            and info.fiscal_year is not None
+            and info.fiscal_year != numerator.fiscal_year
+            and numerator.fiscal_year not in years_in(info.text)
+        ):
+            continue
+        if appears_in(denominator, info.text):
+            return eid
+    return None
+
+
 def _from_result(outcome: Outcome) -> Operand:
     text = f"{outcome.value:.1f}%" if outcome.percent else f"{outcome.value:,.2f}"
     return Operand(text=text, value=outcome.value, scale="", percent=outcome.percent, dollars=False)
 
 
+@dataclass(frozen=True)
+class EvidenceInfo:
+    """Where an evidence passage comes from."""
+
+    text: str
+    ticker: str = ""
+    fiscal_year: int | None = None
+    #: XBRL concept for facts evidence; "" for text passages.
+    concept: str = ""
+
+
+_YEAR = re.compile(r"\b(?:FY\s?)?((?:19|20)\d{2})\b", re.I)
+
+
+def years_in(text: str) -> set[int]:
+    return {int(m.group(1)) for m in _YEAR.finditer(text)}
+
+
+def _info(value: str | EvidenceInfo) -> EvidenceInfo:
+    return value if isinstance(value, EvidenceInfo) else EvidenceInfo(text=value)
+
+
+def _fact_period(info: EvidenceInfo, label: str) -> set[int]:
+    """Fiscal years a facts operand can stand for: its own, or a year named in the label."""
+    if info.fiscal_year is None:
+        return set()
+    return {info.fiscal_year} | years_in(label)
+
+
+def _period_conflict(a: tuple[EvidenceInfo, str], b: tuple[EvidenceInfo, str]) -> str | None:
+    """Why two ratio operands cannot be from the same company and period, or None."""
+    (ia, la), (ib, lb) = a, b
+    if ia.ticker and ib.ticker and ia.ticker.upper() != ib.ticker.upper():
+        return f"operands come from different companies ({ia.ticker} vs {ib.ticker})"
+    fa, fb = _fact_period(ia, la), _fact_period(ib, lb)
+    if fa and fb and not (fa & fb):
+        return f"operands come from different fiscal years ({sorted(fa)} vs {sorted(fb)})"
+    # A text passage may hold several years in columns; a year named in the operand's
+    # own label must at least occur in the passage it is taken from.
+    for info, label in (a, b):
+        named = years_in(label)
+        if named and info.fiscal_year is None and not (named & years_in(info.text)):
+            return f"the period {sorted(named)} is not in the cited passage"
+    la_years, lb_years = years_in(la), years_in(lb)
+    if la_years and lb_years and not (la_years & lb_years):
+        return (
+            f"operands are labelled with different years ({sorted(la_years)} vs {sorted(lb_years)})"
+        )
+    return None
+
+
 def run_calculations(
-    specs: Iterable[CalcSpec], evidence_text: Mapping[str, str], limit: int = 6
+    specs: Iterable[CalcSpec],
+    evidence_text: Mapping[str, str | EvidenceInfo],
+    limit: int = 6,
 ) -> tuple[list[CalcClaim], list[str]]:
     """Validate and run calculation requests.
 
-    evidence_text maps evidence ids (E1, E2, ...) to their text. Returns the computed
-    claims (citing the operands' evidence) and a note per rejected request.
+    evidence_text maps evidence ids (E1, E2, ...) to their text, or to EvidenceInfo with
+    the passage's ticker, fiscal year and concept. Returns the computed claims (citing the
+    operands' evidence) and a note per rejected request. A ratio is refused when its
+    operands come from different companies or fiscal years; if the denominator's number
+    also occurs in evidence of the numerator's company and period, that passage is used
+    instead.
     """
     claims: list[CalcClaim] = []
     notes: list[str] = []
@@ -225,24 +307,37 @@ def run_calculations(
             continue
         operands: list[Operand] = []
         cites: list[str] = []
+        infos: list[tuple[EvidenceInfo, str] | None] = []
         for side in (spec.a, spec.b):
             src = side.source.strip().upper()
             if src in results:
                 prev, prev_cites = results[src]
                 operands.append(_from_result(prev))
                 cites.extend(prev_cites)
+                infos.append(None)
                 continue
             parsed = parse_operand(side.value)
             if parsed is None or src not in evidence_text:
                 notes.append(f"{cid}: operand {side.value!r} has no valid source {side.source!r}")
                 break
-            if not appears_in(parsed, evidence_text[src]):
+            info = _info(evidence_text[src])
+            if not appears_in(parsed, info.text):
                 notes.append(f"{cid}: {side.value!r} does not appear in {src}")
                 break
             operands.append(parsed)
             cites.append(src)
+            infos.append((info, side.label))
         if len(operands) != 2:
             continue
+        if spec.op == "ratio" and infos[0] is not None and infos[1] is not None:
+            problem = _period_conflict(infos[0], infos[1])
+            if problem:
+                fixed = _repick_denominator(operands[1], infos[0][0], evidence_text)
+                if fixed is None:
+                    notes.append(f"{cid}: ratio refused, {problem}")
+                    continue
+                cites[1] = fixed
+                infos[1] = (_info(evidence_text[fixed]), spec.b.label)
         calc = Calculation(
             op=spec.op,  # narrowed by the OPS check above
             label=spec.label,

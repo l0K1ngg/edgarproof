@@ -906,3 +906,107 @@ def test_exhausted_grading_that_quotes_the_evidence_still_synthesizes(
     out = agent.invoke("Who makes EXRB's robot chassis?")
     assert out.status == "answered"
     assert any("TASK: SYNTHESIZE" in p for p in llm.prompts)
+
+
+# --- partial-answer retries must not answer for a company that has no data ------------------
+CORPUS_TICKERS = {"AAPL": [2025], "PEP": [2025], "WMT": [2026], "CVX": [2025]}
+
+
+def test_missing_named_entities_finds_companies_outside_the_corpus() -> None:
+    from edgarproof.agent.graph import missing_named_entities
+
+    q = "Did PepsiCo or Keurig Dr Pepper have the higher operating margin in 2025?"
+    assert missing_named_entities(q, CORPUS_TICKERS, set(), "PepsiCo operating profit") == [
+        "Keurig Dr Pepper"
+    ]
+    assert missing_named_entities(
+        "Which company had the higher gross margin, Walmart or Target?", CORPUS_TICKERS, set(), ""
+    ) == ["Target"]
+    # both companies indexed: nothing missing
+    assert (
+        missing_named_entities(
+            "Which company had higher revenue, Apple or PepsiCo?", CORPUS_TICKERS, set(), ""
+        )
+        == []
+    )
+    # not a comparison: not checked
+    assert (
+        missing_named_entities("What was Exxon Mobil's production?", CORPUS_TICKERS, set(), "")
+        == []
+    )
+    # a name that occurs in the evidence is not missing
+    assert (
+        missing_named_entities(
+            "Did PepsiCo or Keurig Dr Pepper have the higher margin?",
+            CORPUS_TICKERS,
+            set(),
+            "PepsiCo competes with Keurig Dr Pepper",
+        )
+        == []
+    )
+
+
+def test_partial_answer_retry_is_skipped_when_a_compared_company_has_no_data(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    refusal = json.dumps(
+        {"answerable": False, "reason": "Only EXRB data is present, cash of $1.07 billion."}
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [refusal, SYNTH],
+        },
+    )
+    out = agent.invoke("Did EXRB or Keurig Dr Pepper have the higher net revenue in 2025?")
+    assert out.status == "abstained"
+    assert sum("TASK: SYNTHESIZE" in p for p in llm.prompts) == 1
+
+
+def test_exhausted_grading_retry_is_skipped_when_a_compared_company_has_no_data(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    insufficient = json.dumps(
+        {"sufficient": False, "reason": "Cash of $1.07 billion is listed but not confirmed."}
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [insufficient],
+            "TASK: SYNTHESIZE": [SYNTH],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+        max_attempts=0,
+    )
+    out = agent.invoke("Which had higher net revenue, EXRB or Keurig Dr Pepper?")
+    assert out.status == "abstained"
+    assert not any("TASK: SYNTHESIZE" in p for p in llm.prompts)
+
+
+def test_partial_answer_retry_still_runs_when_both_compared_companies_are_known(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    refusal = json.dumps(
+        {"answerable": False, "reason": "Only revenue data is present, cash of $1.07 billion."}
+    )
+    agent, llm = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [refusal, SYNTH],
+            "TASK: COMPLETE": [json.dumps({"parts": [], "calculations": []})],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+    )
+    # No company outside the corpus is named, so the retry is allowed.
+    out = agent.invoke("Which was higher for EXRB in 2025, net revenue or gross profit?")
+    assert out.status == "answered"
+    assert sum("TASK: SYNTHESIZE" in p for p in llm.prompts) == 2
+    assert any("retried for a partial answer" in t for t in out.trace)
