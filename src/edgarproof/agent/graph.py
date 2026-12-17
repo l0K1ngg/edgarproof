@@ -41,6 +41,7 @@ from edgarproof.agent.parts import (
     comparison_company_gaps,
     missing_question_parts,
 )
+from edgarproof.agent.reconcile import reconcile
 from edgarproof.agent.result import RunResult, RunStats
 from edgarproof.agent.state import (
     AgentState,
@@ -854,6 +855,12 @@ class ResearchAgent:
         new_claims = claims + [
             Claim(text=c.text, citations=c.citations, computed=True) for c in computed
         ]
+        if computed:
+            # The calculator's result is the one stated: drop the draft's own unevaluated
+            # formulas and verdicts that contradict the computed comparison.
+            new_claims, dropped = reconcile(new_claims)
+            if dropped:
+                notes.append(f"{len(dropped)} draft claim(s) superseded by the calculator")
         missing = [
             p
             for p in out.parts
