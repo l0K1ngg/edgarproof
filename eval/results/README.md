@@ -302,6 +302,13 @@ counts as correct (s06 states the growth as 22.7%, gold 23%; s32 gives the gold 
 extra detail). The strict re-judge of v5 gives **42/50 (84%)** ([strict re-judge](./generation_local_v5_strict.json)); like the original
 judge it marks s06 and s32 wrong, which the audit counts as correct. v4 has not been re-judged strictly.
 
+**v6 headcount experiment (reverted).** `generation_local_v6` ran on `2a6c172`, which added an extra
+retrieval search for headcount questions on top of `cf67aab`. Audited by an AI agent, it scored
+42/50 (judge 41/50, strict re-judge 41/50), below the audited v5 score of 44/50: it fixed m10 and
+c14, but c04 and c16 were still wrong and s06 (timed out), m09, c03 and c18 went from correct to
+wrong. The headcount retrieval change was dropped and is not on `main`
+([v6 audit](./generation_local_v6_audit.jsonl)).
+
 Audited correct by type (original judge in brackets):
 
 | Type | n | v1 audited | v2 audited | v3 audited | v4 audited | v5 audited |
