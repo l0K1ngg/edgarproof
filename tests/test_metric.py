@@ -52,3 +52,34 @@ def test_saying_the_count_is_not_disclosed_is_accepted() -> None:
 
 def test_non_count_questions_are_not_checked() -> None:
     assert answers_count("What was Apple's revenue?", "Revenue was $391,035 million. [E1]")
+
+
+M11 = (
+    "How many employees did Alphabet have at the end of 2024, and how much did Google Cloud "
+    "revenues grow that year?"
+)
+
+
+def test_count_stated_before_the_number_as_headcount_is_accepted() -> None:
+    # "headcount ... was 183,323": the counted things are named before the number, and the
+    # other part of the answer gives a money amount.
+    assert answers_count(
+        M11,
+        "Alphabet's worldwide employee headcount at the end of 2024 was 183,323. [E1] "
+        "Google Cloud revenues increased by $10.1 billion from 2023 to 2024. [E3]",
+    )
+    assert answers_count(
+        "How many employees did Alphabet have at the end of 2024?",
+        "Alphabet's headcount was 183,323 at December 31, 2024.",
+    )
+    assert answers_count(M11, "Alphabet's employee count at the end of 2024 was 183,323.")
+
+
+def test_money_only_part_still_does_not_answer_the_count() -> None:
+    assert not answers_count(
+        M11, "Google Cloud revenues increased by $10.1 billion from 2023 to 2024. [E3]"
+    )
+    # a product name before an unrelated number does not make that number a count
+    assert not answers_count(
+        U02, "Apple reported iPhone net sales of $209,586 million; iPhone is sold in 3 regions."
+    )

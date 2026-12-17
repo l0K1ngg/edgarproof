@@ -59,15 +59,52 @@ def counted_object(question: str) -> str | None:
     return obj
 
 
+def _stem(word: str) -> str:
+    """Singular form, so "employee" and "employees" count as the same word."""
+    if len(word) > 4 and word.endswith("ies"):
+        return word[:-3] + "y"
+    if len(word) > 3 and word.endswith("s") and not word.endswith("ss"):
+        return word[:-1]
+    return word
+
+
+#: Words that name the same counted things as the question's object.
+_SYNONYMS: dict[str, set[str]] = {
+    "employee": {"employee", "headcount", "workforce", "people", "person", "staff"},
+    "people": {"people", "person", "employee", "headcount", "workforce"},
+    "person": {"people", "person", "employee", "headcount"},
+    "associate": {"associate", "employee", "headcount"},
+    "headcount": {"headcount", "employee", "people"},
+}
+
+
 def _object_words(obj: str) -> set[str]:
-    return {w for w in re.findall(r"[a-z]+", obj.lower()) if w not in _STOP and len(w) > 2}
+    words = {_stem(w) for w in re.findall(r"[a-z]+", obj.lower()) if w not in _STOP and len(w) > 2}
+    extra: set[str] = set()
+    for w in words:
+        extra |= _SYNONYMS.get(w, set())
+    return words | extra
 
 
-def _count_numbers(text: str) -> list[tuple[str, str]]:
-    """(number, following words) for numbers that are neither money, years nor percentages."""
+_COUNT_WORD_SET = {_stem(w) for w in _COUNT_NOUNS.split("|")} | {
+    "workforce",
+    "staff",
+    "person",
+}
+#: The number is stated as the value of what comes before it ("headcount ... was 183,323").
+_LINK_BEFORE = re.compile(
+    r"\b(?:was|were|is|are|of|total(?:l)?ed|numbered|reached|stood at|:)"
+    r"\s*(?:about|approximately|around)?\s*$",
+    re.I,
+)
+
+
+def _count_numbers(text: str) -> list[tuple[str, str, str]]:
+    """(number, following words, preceding words in the sentence) for numbers that are
+    neither money, years nor percentages."""
     text = _CITATION.sub(" ", text)
     money_spans = [m.span() for m in _MONEY_NUMBER.finditer(text)]
-    out: list[tuple[str, str]] = []
+    out: list[tuple[str, str, str]] = []
     for m in _NUMBER.finditer(text):
         if any(a <= m.start() < b for a, b in money_spans):
             continue
@@ -85,7 +122,9 @@ def _count_numbers(text: str) -> list[tuple[str, str]]:
             r"\b(?:net sales|revenues?|sales|income|dollars)\b", text, re.I
         ):
             continue
-        out.append((raw, after))
+        start = max(text.rfind(sep, 0, m.start()) for sep in ".;\n")
+        before = text[start + 1 : m.start()]
+        out.append((raw, after, before))
     return out
 
 
@@ -98,16 +137,22 @@ def answers_count(question: str, answer: str) -> bool:
     if _NOT_DISCLOSED.search(answer):
         return True
     words = _object_words(obj)
+    count_words = words & _COUNT_WORD_SET
     counts = _count_numbers(answer)
     if not counts:
         return False
-    for _, after in counts:
+    for _, after, before in counts:
         if _COUNT_AFTER.match(after):
             return True
-        following = set(re.findall(r"[a-z]+", " ".join(after.split()[:5]).lower()))
+        following = {_stem(w) for w in re.findall(r"[a-z]+", " ".join(after.split()[:5]).lower())}
         if words & following:
+            return True
+        # "employee headcount ... was 183,323": the counted things are named before the number
+        preceding = {_stem(w) for w in re.findall(r"[a-z]+", before.lower())}
+        # only count nouns (not a product or company name such as "iPhone") link the number
+        if count_words & preceding and _LINK_BEFORE.search(before):
             return True
     # A bare count ("183,323 as of December 31, 2024") is fine when the answer talks
     # about the counted things and does not present a money amount as the answer.
-    answer_words = set(re.findall(r"[a-z]+", answer.lower()))
+    answer_words = {_stem(w) for w in re.findall(r"[a-z]+", answer.lower())}
     return bool(words & answer_words and not _MONEY_NUMBER.search(answer))
