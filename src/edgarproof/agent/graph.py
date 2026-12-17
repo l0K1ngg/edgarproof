@@ -1163,6 +1163,18 @@ class ResearchAgent:
                 "claims": [],
                 "trace": [f"finalize: answer does not give the requested count ({obj})"],
             }
+        missing_companies = self.missing_entities(state) if self.corpus and kept else []
+        if missing_companies:
+            # A comparison that names a company without filings in the corpus cannot be
+            # decided; answering with only the other company's figure is a partial answer.
+            names = ", ".join(missing_companies)
+            return {
+                "status": "abstained",
+                "answer": ABSTAIN_TEXT
+                + f" (the comparison cannot be made: no filings of {names} are in the corpus)",
+                "claims": [],
+                "trace": [f"finalize: comparison names a company outside the corpus ({names})"],
+            }
         if not kept:
             return {
                 "status": "abstained",

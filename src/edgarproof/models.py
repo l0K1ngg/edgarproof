@@ -240,6 +240,7 @@ def build_llm(settings: Settings) -> LLM:
         api_base=settings.llm_base_url,
         api_key=api_key,
         temperature=settings.llm_temperature,
+        max_tokens=settings.llm_max_tokens or None,
         context_window=settings.llm_context_window,
         timeout=settings.llm_timeout_s,
         max_retries=0,  # retries are GuardedLLM's job, so the total time stays bounded

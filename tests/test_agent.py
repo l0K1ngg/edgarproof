@@ -1248,3 +1248,55 @@ def test_completeness_trace_lists_claims_and_does_not_report_kept_claims_as_drop
     )
     assert sum(t.startswith("complete claim") for t in update["trace"]) == 3
     assert not any(t.startswith("complete dropped") for t in update["trace"])
+
+
+# --- a comparison naming a company outside the corpus is not answered partially ----------
+def _finalize_state(question: str, claims: list[Claim]) -> AgentState:
+    state = _complete_state(question, claims, ["EXRB"])
+    state["checks"] = [{"claim": i, "supported": True, "reason": "ok"} for i in range(len(claims))]
+    return state
+
+
+def _corpus_agent() -> ResearchAgent:
+    return ResearchAgent(
+        FakeLLM(),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025], "ACME": [2025]},
+        corpus_companies={"EXRB": "Example Robotics Inc.", "ACME": "Acme Corp"},
+    )
+
+
+def test_finalize_abstains_when_a_compared_company_is_outside_the_corpus() -> None:
+    state = _finalize_state(
+        "Which company had higher net revenue in 2025, EXRB or Globex Industries?",
+        [Claim(text="EXRB's net revenue in 2025 was 2,410 million dollars.", citations=["E1"])],
+    )
+    out = _corpus_agent().finalize(state)
+    assert out["status"] == "abstained"
+    assert "Globex Industries" in out["answer"]
+    assert any("outside the corpus" in t for t in out["trace"])
+
+
+def test_finalize_keeps_a_comparison_between_corpus_companies() -> None:
+    state = _finalize_state(
+        "Which company had higher net revenue in 2025, EXRB or ACME?",
+        [
+            Claim(
+                text="EXRB's net revenue in 2025 was 2,410 million dollars, higher than ACME's "
+                "1,000 million dollars.",
+                citations=["E1", "E2"],
+            )
+        ],
+    )
+    out = _corpus_agent().finalize(state)
+    assert out["status"] == "answered"
+
+
+def test_finalize_outside_corpus_check_needs_a_known_corpus() -> None:
+    state = _finalize_state(
+        "Which company had higher net revenue in 2025, EXRB or Globex Industries?",
+        [Claim(text="EXRB's net revenue in 2025 was 2,410 million dollars.", citations=["E1"])],
+    )
+    agent = ResearchAgent(FakeLLM(), cast(Any, None), AgentConfig())
+    assert agent.finalize(state)["status"] == "answered"

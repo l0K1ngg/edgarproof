@@ -92,3 +92,15 @@ def test_build_llm_wires_the_timeout_and_disables_client_side_retries() -> None:
     assert llm.inner.max_retries == 0  # otherwise 4 x timeout could pass before the error
     with pytest.raises(ConfigError):
         build_llm(Settings())
+
+
+def test_build_llm_caps_generated_tokens_per_call() -> None:
+    assert Settings.model_fields["llm_max_tokens"].default == 2048
+    url = "http://127.0.0.1:9/v1"
+    llm = build_llm(Settings(llm_base_url=url, llm_model="m"))
+    assert isinstance(llm, GuardedLLM)
+    assert llm.inner.max_tokens == 2048
+    for cap, expected in ((512, 512), (0, None)):
+        capped = build_llm(Settings(llm_base_url=url, llm_model="m", llm_max_tokens=cap))
+        assert isinstance(capped, GuardedLLM)
+        assert capped.inner.max_tokens == expected
