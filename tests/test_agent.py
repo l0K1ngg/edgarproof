@@ -934,16 +934,13 @@ def test_missing_named_entities_finds_companies_outside_the_corpus() -> None:
         missing_named_entities("What was Exxon Mobil's production?", CORPUS_TICKERS, set(), "")
         == []
     )
-    # a name that occurs in the evidence is not missing
-    assert (
-        missing_named_entities(
-            "Did PepsiCo or Keurig Dr Pepper have the higher margin?",
-            CORPUS_TICKERS,
-            set(),
-            "PepsiCo competes with Keurig Dr Pepper",
-        )
-        == []
-    )
+    # a mention of the name inside another company's filing does not cover it
+    assert missing_named_entities(
+        "Did PepsiCo or Keurig Dr Pepper have the higher margin?",
+        CORPUS_TICKERS,
+        set(),
+        "PepsiCo competes with Keurig Dr Pepper",
+    ) == ["Keurig Dr Pepper"]
 
 
 def test_partial_answer_retry_is_skipped_when_a_compared_company_has_no_data(
@@ -1130,3 +1127,64 @@ def test_completeness_finds_items_that_grew_but_are_not_named() -> None:
     state["evidence"][0]["text"] = table
     update = agent.complete(state)
     assert any("Robots" in h for h in update["missing_hint"])
+
+
+# --- coverage comes from the corpus index, not from mentions in other filings --------------
+FILING_NAMES = {
+    "AAPL": "Apple Inc.",
+    "MSFT": "MICROSOFT CORP",
+    "CVX": "CHEVRON CORP",
+    "WMT": "Walmart Inc.",
+    "GOOGL": "Alphabet Inc.",
+    "COST": "COSTCO WHOLESALE CORP /NEW",
+}
+
+
+def test_company_outside_the_corpus_is_missing_even_if_another_filing_mentions_it() -> None:
+    from edgarproof.agent.graph import missing_named_entities
+
+    q = "Which company had higher total revenue in 2025, Chevron or Exxon Mobil?"
+    corpus = {t: [2025] for t in FILING_NAMES}
+    assert missing_named_entities(q, corpus, {"CVX"}, "", FILING_NAMES) == ["Exxon Mobil"]
+    assert missing_named_entities(
+        q, corpus, {"CVX"}, "Chevron competes with Exxon Mobil in refining", FILING_NAMES
+    ) == ["Exxon Mobil"]
+
+
+def test_corpus_filing_names_identify_companies_without_an_alias_list() -> None:
+    from edgarproof.agent.graph import missing_named_entities
+
+    corpus = {t: [2025] for t in FILING_NAMES}
+    assert (
+        missing_named_entities(
+            "Which had higher revenue, Apple or Microsoft?", corpus, set(), "", FILING_NAMES
+        )
+        == []
+    )
+    assert (
+        missing_named_entities(
+            "Which had higher revenue, Costco or Walmart?", corpus, set(), "", FILING_NAMES
+        )
+        == []
+    )
+    # a company is covered when the corpus holds its own filings, under any ticker
+    assert (
+        missing_named_entities(
+            "Did Walmart or Keurig Dr Pepper have higher revenue?",
+            {"XYZ": [2025], "WMT": [2025]},
+            set(),
+            "",
+            {"XYZ": "Keurig Dr Pepper Inc.", "WMT": "Walmart Inc."},
+        )
+        == []
+    )
+
+
+def test_between_dates_is_not_a_company_comparison() -> None:
+    from edgarproof.agent.graph import missing_named_entities
+
+    q = (
+        "According to its fiscal 2026 10-K, how did Walmart's ownership of Flipkart change "
+        "between January 2023 and January 2024?"
+    )
+    assert missing_named_entities(q, {"WMT": [2026]}, set(), "", {"WMT": "Walmart Inc."}) == []

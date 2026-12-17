@@ -97,6 +97,7 @@ def make_agent(
         retriever,
         config,
         corpus=store.corpus(),
+        corpus_companies=store.corpus_companies(),
         checkpointer=checkpointer,
         facts=facts,
         callbacks=tracing_callbacks(settings),

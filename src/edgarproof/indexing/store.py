@@ -228,6 +228,16 @@ class IndexStore:
             years.setdefault(str(m.get("ticker")), set()).add(int(m.get("fiscal_year", 0)))
         return {t: sorted(ys) for t, ys in sorted(years.items())}
 
+    def corpus_companies(self) -> dict[str, str]:
+        """Indexed tickers and the company names of their filings."""
+        names: dict[str, str] = {}
+        for node in self.nodes.docs.values():
+            m = node.metadata
+            ticker = str(m.get("ticker"))
+            if ticker not in names and m.get("company"):
+                names[ticker] = str(m.get("company"))
+        return dict(sorted(names.items()))
+
     def stats(self) -> dict[str, Any]:
         by_filing: dict[str, int] = {}
         for node in self.nodes.docs.values():

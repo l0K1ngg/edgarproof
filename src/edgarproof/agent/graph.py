@@ -429,11 +429,38 @@ def _norm_name(text: str) -> str:
     return re.sub(r"[^a-z0-9]+", " ", text).strip()
 
 
-def _company_keys(tickers: set[str]) -> set[str]:
+#: Legal-name words that are not part of the company's common name.
+_LEGAL_WORDS = {
+    "inc", "corp", "corporation", "co", "company", "companies", "ltd", "plc", "llc",
+    "lp", "holdings", "holding", "group", "the", "new", "sa", "nv", "ag", "se",
+}  # fmt: skip
+
+
+def _strip_legal(name: str) -> str:
+    words = _norm_name(name.replace("/", " ")).split()
+    while words and words[-1] in _LEGAL_WORDS:
+        words.pop()
+    while words and words[0] == "the":
+        words.pop(0)
+    return " ".join(words)
+
+
+def _company_keys(tickers: set[str], companies: dict[str, str] | None = None) -> set[str]:
+    """Names that identify a corpus company: ticker, filing company name, common aliases."""
     keys: set[str] = set()
+    companies = companies or {}
     for t in tickers:
         keys.add(_norm_name(t))
         keys.update(_norm_name(a) for a in COMPANY_ALIASES.get(t.upper(), ()))
+        legal = companies.get(t) or companies.get(t.upper()) or ""
+        if legal:
+            keys.add(_norm_name(legal))
+            short = _strip_legal(legal)
+            keys.add(short)
+            first = short.split()
+            # "amazon com" -> "amazon"; "alphabet" stays; skip very short first words
+            if first and len(first[0]) >= 3 and first[0] not in _LEGAL_WORDS:
+                keys.add(first[0])
     return {k for k in keys if k}
 
 
@@ -449,28 +476,51 @@ def _is_known_company(phrase: str, keys: set[str]) -> bool:
 
 _COMPARISON = re.compile(r"\b(or|versus|vs|compare[ds]?|between)\b", re.I)
 _CAP_PHRASE = re.compile(
-    r"\b[A-Z][\w.'\u2019-]*(?:\s+(?:&|Dr\.?)\s+[A-Z][\w.'\u2019-]*|\s+[A-Z][\w.'\u2019-]*)*"
+    r"\b[A-Z][\w.'\u2019-]*(?:\s+(?:&|Dr\.?)\s+[A-Z][\w.'\u2019-]*"
+    r"|\s+[A-Z][\w.'\u2019-]*)*"
 )
+
+
+_TEMPORAL_BETWEEN = re.compile(
+    r"\bbetween\s+(?:the\s+)?(?:january|february|march|april|may|june|july|august|september|"
+    r"october|november|december|fy\s?\d{4}|(?:19|20)\d{2}|\d{4})\b",
+    re.I,
+)
+
+
+def _is_comparison(question: str) -> bool:
+    """A comparison of entities; "between January 2023 and January 2024" is a period, not one."""
+    for m in _COMPARISON.finditer(question):
+        if m.group(1).lower() == "between" and _TEMPORAL_BETWEEN.match(question, m.start()):
+            continue
+        return True
+    return False
 
 
 def missing_named_entities(
     question: str,
     corpus: dict[str, list[int]],
     evidence_tickers: set[str],
-    evidence_text: str,
+    evidence_text: str = "",
+    corpus_companies: dict[str, str] | None = None,
 ) -> list[str]:
-    """Companies a comparison question names that are not in the corpus or the evidence.
+    """Companies a comparison question names that have no filings in the corpus.
 
     Only comparison questions ("X or Y", "versus") are checked: there a company without
-    data makes the comparison impossible. A phrase counts as known if it starts with a
-    corpus company's name or ticker, or if it occurs in the retrieved evidence.
+    data makes the comparison impossible. An entity counts as covered only if the corpus
+    index holds its filings, recognised by its ticker, the company name of its filings, or
+    a common alias of a corpus ticker. A mention of its name inside another company's
+    filing does not count, so the evidence text is not used. ``evidence_text`` is kept
+    for compatibility and ignored.
     """
-    if not _COMPARISON.search(question):
+    del evidence_text
+    if not _is_comparison(question):
         return []
-    keys = _company_keys({t.upper() for t in corpus} | {t.upper() for t in evidence_tickers})
-    haystack = " " + _norm_name(evidence_text) + " "
     if re.search(r"\b(segments?|divisions?|product lines?|categor(?:y|ies))\b", question, re.I):
         return []
+    keys = _company_keys(
+        {t.upper() for t in corpus} | {t.upper() for t in evidence_tickers}, corpus_companies
+    )
     missing: list[str] = []
     for m in _CAP_PHRASE.finditer(question):
         phrase = m.group(0).strip(" ,;:?")
@@ -486,8 +536,6 @@ def missing_named_entities(
         if len(n) < 3 or n in _NAME_STOP or re.fullmatch(r"(fy )?\d{4}", n):
             continue
         if _is_known_company(phrase, keys):
-            continue
-        if f" {n} " in haystack:
             continue
         if phrase not in missing:
             missing.append(phrase)
@@ -528,6 +576,7 @@ class ResearchAgent:
         retriever: HybridRetriever,
         config: AgentConfig | None = None,
         corpus: dict[str, list[int]] | None = None,
+        corpus_companies: dict[str, str] | None = None,
         checkpointer: BaseCheckpointSaver[Any] | None = None,
         callbacks: Sequence[Any] = (),
         facts: FactsStore | None = None,
@@ -537,6 +586,7 @@ class ResearchAgent:
         self.facts = facts
         self.config = config or AgentConfig()
         self.corpus = corpus or {}
+        self.corpus_companies = corpus_companies or {}
         self.callbacks = list(callbacks)  # LangChain callback handlers, e.g. Langfuse
         self.graph: CompiledStateGraph[Any, Any, Any, Any] = self._build().compile(
             checkpointer=checkpointer
@@ -797,7 +847,11 @@ class ResearchAgent:
         evidence = state.get("evidence", []) if context is None else context
         tickers = {ev["ticker"] for ev in state.get("evidence", [])}
         return missing_named_entities(
-            state["question"], self.corpus, tickers, " ".join(ev["text"] for ev in evidence)
+            state["question"],
+            self.corpus,
+            tickers,
+            " ".join(ev["text"] for ev in evidence),
+            self.corpus_companies,
         )
 
     def _planned_tickers(self, state: AgentState) -> list[str]:
