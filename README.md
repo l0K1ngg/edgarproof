@@ -280,7 +280,7 @@ Judge and audit disagree on 4 questions: the judge credited hm03, which gives Re
 
 The run started at 21:17 on Dec 16, before the PEP/INTC re-ingest (21:22-21:47), and the eval process loads the index once, so hm09 (INTC), hc07 and hu03 (PEP) ran against the old Item labels for those filings. All three are audited correct. Only BM25 retrieval was re-checked after the re-ingest; Recall@10 stayed 0.347 open and 0.427 filtered.
 
-### v4 and v5 runs, audited
+### v4, v5 and v7 runs, audited
 
 Two more runs of the same 50 questions followed. `generation_local_v4` used the code as of
 `b2568ac` (the deterministic calculator and the completeness step) and scored lower than v3.
@@ -292,28 +292,42 @@ text ([v4 audit](eval/results/generation_local_v4_audit.jsonl),
 [v5 audit](eval/results/generation_local_v5_audit.jsonl)); **all per-question audits were done by an
 AI agent, not a human**.
 
-| Correct, out of 50 | v1 | v2 | v3 | v4 | v5 |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| Original judge (lenient) | 34 (68%) | 43 (86%) | 41 (82%) | 40 (80%) | 42 (84%) |
-| Strict re-judge | 33 (66%) | 38 (76%) | 41 (82%) | not run | 42 (84%) |
-| **Audit (headline)** | **32 (64%)** | **40 (80%)** | **42 (84%)** | **39 (78%)** | **44 (88%)** |
+| Correct, out of 50 | v1 | v2 | v3 | v4 | v5 | v7 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Original judge (lenient) | 34 (68%) | 43 (86%) | 41 (82%) | 40 (80%) | 42 (84%) | 44 (88%) |
+| Strict re-judge | 33 (66%) | 38 (76%) | 41 (82%) | not run | 42 (84%) | 44 (88%) |
+| **Audit (headline)** | **32 (64%)** | **40 (80%)** | **42 (84%)** | **39 (78%)** | **44 (88%)** | **45 (90%)** |
 
-**The headline for the main sample is the audited v5 score, 44/50 (88%). The local judge gives
+**Earlier headline: the audited v5 score, 44/50 (88%). The local judge gives
 v5 42/50 (84%).** It agrees with the audit on 48/50: it marks s06 and s32 wrong, which the audit
 counts as correct (s06 states the growth as 22.7%, gold 23%; s32 gives the gold answer with true
 extra detail). The strict re-judge of v5 gives **42/50 (84%)** ([strict re-judge](eval/results/generation_local_v5_strict.json)); like the original
 judge it marks s06 and s32 wrong, which the audit counts as correct. v4 has not been re-judged strictly.
 
+**v7 run.** `generation_local_v7` ran on `2f49d1d`: the code at `cf67aab` plus two agent changes
+(`b149e17`: a comparison that names a company without filings in the corpus ends in an abstention
+instead of a partial answer, and each LLM call is capped at 2048 generated tokens) and an eval
+change that lets `--resume` retry questions that ended in an error. Every answer was read against
+the gold answer and the filing text by an AI agent ([v7 audit](eval/results/generation_local_v7_audit.jsonl)).
+**The audited v7 score is 45/50 (90%), now the headline for the main sample.** The local judge and
+the strict re-judge both give v7 44/50 (88%); both mark c14 wrong because of an extra line that
+labels the difference between the two headcounts as "Full-time employees in fiscal 2025", while
+the audit counts c14 as correct because it gives both figures and says Microsoft had more.
+Compared with v5, m10, m11 and c14 went from wrong to correct, and s32 and c18 from correct to
+wrong: s32 now gives only the Permian extensions and discoveries (its first draft also named the
+Hess acquisition, but verification dropped the Hess claim of the second draft), and c18 abstained.
+The five questions still wrong are s32, c04, c16, c18 and n03.
+
 Audited correct by type (original judge in brackets):
 
-| Type | n | v1 audited | v2 audited | v3 audited | v4 audited | v5 audited |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| single_hop | 17 | 11 (11) | 15 (14) | 15 (14) | 14 (14) | 16 (14) |
-| multi_hop | 8 | 2 (4) | 5 (7) | 7 (7) | 6 (7) | 6 (6) |
-| comparison | 8 | 2 (2) | 3 (5) | 3 (3) | 3 (3) | 5 (5) |
-| numeric | 9 | 9 (9) | 9 (9) | 9 (9) | 9 (9) | 9 (9) |
-| unanswerable | 8 | 8 (8) | 8 (8) | 8 (8) | 7 (7) | 8 (8) |
-| **all** | 50 | **32 (34)** | **40 (43)** | **42 (41)** | **39 (40)** | **44 (42)** |
+| Type | n | v1 audited | v2 audited | v3 audited | v4 audited | v5 audited | v7 audited |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| single_hop | 17 | 11 (11) | 15 (14) | 15 (14) | 14 (14) | 16 (14) | 15 (15) |
+| multi_hop | 8 | 2 (4) | 5 (7) | 7 (7) | 6 (7) | 6 (6) | 8 (8) |
+| comparison | 8 | 2 (2) | 3 (5) | 3 (3) | 3 (3) | 5 (5) | 5 (4) |
+| numeric | 9 | 9 (9) | 9 (9) | 9 (9) | 9 (9) | 9 (9) | 9 (9) |
+| unanswerable | 8 | 8 (8) | 8 (8) | 8 (8) | 7 (7) | 8 (8) | 8 (8) |
+| **all** | 50 | **32 (34)** | **40 (43)** | **42 (41)** | **39 (40)** | **44 (42)** | **45 (44)** |
 
 **Which code each run measured.** v5 ran on `efc0ebd`. Two small fixes committed later, `f5ace5f` and `92cae4f`, are **not reflected in
 the 44/50**: `f5ace5f` counts a compared company as covered only if the corpus holds that
