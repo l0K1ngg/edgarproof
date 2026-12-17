@@ -289,6 +289,25 @@ def load_progress(path: Path) -> dict[str, dict[str, Any]]:
     return rows
 
 
+def load_resume_rows(progress: Path, result: Path) -> dict[str, dict[str, Any]]:
+    """Rows a "--resume" run keeps: finished rows of an interrupted run, or, when the
+    progress file is gone because the run completed, the non-error rows of its results
+    file, so that questions that ended in an error are tried again."""
+    if progress.exists():
+        return load_progress(progress)
+    if not result.exists():
+        return {}
+    try:
+        rows = json.loads(result.read_text(encoding="utf-8")).get("per_question", [])
+    except (json.JSONDecodeError, AttributeError):
+        return {}
+    return {
+        str(row["id"]): row
+        for row in rows
+        if isinstance(row, dict) and "id" in row and not row.get("error")
+    }
+
+
 def rejudge_rows(
     rows: Sequence[dict[str, Any]],
     gold: Mapping[str, GoldQuestion],

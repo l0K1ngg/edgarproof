@@ -19,6 +19,7 @@ OUT=${OUT:-eval/results}
 STALL_MIN=${STALL_MIN:-15}
 STALL_SEC=${STALL_SEC:-$((STALL_MIN * 60))}
 INTERVAL=${INTERVAL:-60}
+ERROR_RETRIES=${ERROR_RETRIES:-2}  # extra --resume passes that retry error rows of a finished run
 LLAMA_PORT=${LLAMA_PORT:-8081}
 EVAL_ARGS=${EVAL_ARGS:---sample 40}
 EVAL_CMD=${EVAL_CMD:-.venv/bin/edgarproof eval generation --name $NAME --out $OUT $EVAL_ARGS --resume}
@@ -47,7 +48,7 @@ launch_eval() {
   act "(setsid nohup bash -c '$EVAL_CMD' >> 'logs/eval_$NAME.log' 2>&1 &)"
 }
 
-now=$(date +%s); last_tick=$now; baseline=$now; bad_health=0
+now=$(date +%s); last_tick=$now; baseline=$now; bad_health=0; error_retries=0
 while true; do
   now=$(date +%s)
   # A gap far beyond INTERVAL means the whole box was paused (not that the eval stalled).
@@ -56,7 +57,15 @@ while true; do
   fi
   last_tick=$now
 
-  if [ -f "$RESULT" ] && [ ! -f "$PROGRESS" ]; then say "finished: $RESULT exists"; exit 0; fi
+  if [ -f "$RESULT" ] && [ ! -f "$PROGRESS" ]; then
+    errors=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["summary"].get("errors", 0))' "$RESULT" 2>/dev/null || echo 0)
+    if [ "${errors:-0}" -gt 0 ] && [ "$error_retries" -lt "$ERROR_RETRIES" ]; then
+      error_retries=$((error_retries + 1))
+      say "finished with $errors error row(s): retrying them with --resume ($error_retries/$ERROR_RETRIES)"
+      launch_eval; baseline=$(date +%s); sleep "$INTERVAL"; continue
+    fi
+    say "finished: $RESULT exists (errors=$errors)"; exit 0
+  fi
 
   mtime=$baseline; [ -f "$PROGRESS" ] && mtime=$(stat -c %Y "$PROGRESS")
   [ "$baseline" -gt "$mtime" ] && mtime=$baseline

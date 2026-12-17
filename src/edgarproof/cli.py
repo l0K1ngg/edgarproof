@@ -628,7 +628,7 @@ def eval_generation(
     from edgarproof.eval.generation import (
         evaluate_generation,
         generation_markdown,
-        load_progress,
+        load_resume_rows,
         stratified_sample,
     )
     from edgarproof.models import build_llm
@@ -646,7 +646,7 @@ def eval_generation(
         questions = questions[:limit]
         out.mkdir(parents=True, exist_ok=True)
         progress = out / f"{name}.progress.jsonl"
-        done = load_progress(progress) if resume else {}
+        done = load_resume_rows(progress, out / f"{name}.json") if resume else {}
         # Rewrite the file with the kept rows so it always matches what has been finished.
         progress.write_text("".join(json.dumps(r, default=str) + "\n" for r in done.values()))
         if done:

@@ -558,3 +558,57 @@ def test_generation_eval_stores_a_diagnostic_trace(
     assert any(t.startswith("verify claim 0: supported") for t in trace)
     assert rows["q1"]["checks"][0]["supported"] is True
     assert isinstance(rows["q2"]["trace"], list)
+
+
+def test_resume_after_a_completed_run_retries_its_error_rows(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    populated: Ingestor,
+    sample_source: FilingSource,
+) -> None:
+    runner = CliRunner()
+    monkeypatch.setenv("EDGARPROOF_EMBED_PROVIDER", "hash")
+    data = str(tmp_path / "d")
+    res = runner.invoke(
+        app,
+        ["--data-dir", data, "ingest-file", str(FIXTURE), "--ticker", "EXRB",
+         "--fiscal-year", "2025", "--accession", sample_source.accession],
+    )  # fmt: skip
+    assert res.exit_code == 0, res.output
+    ds = tmp_path / "golden.jsonl"
+    qs = _gold(populated, sample_source)
+    save_dataset(qs, ds)
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        "TASK: JUDGE": [json.dumps({"score": 1, "reason": "matches"})],
+    }
+    fake = FakeLLM(script=script)
+    monkeypatch.setattr("edgarproof.services.build_llm", lambda _s: fake)
+    monkeypatch.setattr("edgarproof.models.build_llm", lambda _s: fake)
+    out = tmp_path / "results"
+    args = ["--data-dir", data, "eval", "generation", "--dataset", str(ds), "--out", str(out)]
+    assert runner.invoke(app, args).exit_code == 0
+    path = out / "generation.json"
+    full = json.loads(path.read_text())
+    kept = full["per_question"][0]
+    # the run completed, so the progress file is gone, but question 2 ended in an error
+    full["per_question"][1] = {
+        **full["per_question"][1],
+        "error": "LLMTimeoutError: x",
+        "status": "error",
+    }
+    path.write_text(json.dumps(full))
+    assert not (out / "generation.progress.jsonl").exists()
+    before = sum("TASK: PLAN" in p for p in fake.prompts)
+    res = runner.invoke(app, [*args, "--resume"])
+    assert res.exit_code == 0, res.output
+    assert "resuming: 1 of 2" in res.output
+    assert sum("TASK: PLAN" in p for p in fake.prompts) - before == 1  # only the error row re-ran
+    resumed = json.loads(path.read_text())
+    assert resumed["per_question"][0] == kept
+    assert resumed["per_question"][1]["error"] == ""
