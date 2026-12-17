@@ -262,6 +262,10 @@ def evaluate_generation(
             "cost_usd": result.stats.cost_usd,
             "latency_s": latency,
             "error": error,
+            # Compact diagnostic trace: retrieval top ids, drafted claims, completeness
+            # output, and which claims verification dropped and why. Does not affect scoring.
+            "trace": list(result.trace),
+            "checks": [dict(c) for c in result.checks],
         }
         rows.append(row)
         if on_row is not None:

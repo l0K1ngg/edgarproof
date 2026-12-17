@@ -1188,3 +1188,63 @@ def test_between_dates_is_not_a_company_comparison() -> None:
         "between January 2023 and January 2024?"
     )
     assert missing_named_entities(q, {"WMT": [2026]}, set(), "", {"WMT": "Walmart Inc."}) == []
+
+
+def test_trace_records_claims_and_verification_reasons(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    from edgarproof.agent.graph import trace_claims
+
+    lines = trace_claims("synthesize", [{"text": "a  b", "citations": ["E1", "E2"]}])
+    assert lines == ["synthesize claim 0: a b [E1, E2]"]
+    agent = ResearchAgent(
+        FakeLLM(
+            script={
+                "TASK: PLAN": [PLAN_1],
+                "TASK: GRADE": [SUFFICIENT],
+                "TASK: SYNTHESIZE": [SYNTH],
+                "TASK: VERIFY": [
+                    json.dumps(
+                        {"checks": [{"claim": 0, "supported": False, "reason": "not in passage"}]}
+                    )
+                ],
+            }
+        ),
+        HybridRetriever(populated.store, embed),
+    )
+    out = agent.invoke("Supply risk?")
+    assert any(t.startswith("retrieve ") and "; top: " in t for t in out.trace)
+    assert any(t.startswith("synthesize claim ") for t in out.trace)
+    dropped = [t for t in out.trace if t.startswith("verify claim") and "DROPPED" in t]
+    assert dropped and "not in passage" in dropped[0]
+
+
+def test_completeness_trace_lists_claims_and_does_not_report_kept_claims_as_dropped() -> None:
+    reply = json.dumps(
+        {
+            "parts": [{"part": "EXRB gross margin in 2025", "answered": True}],
+            "calculations": [
+                {
+                    "op": "ratio",
+                    "label": "EXRB gross margin in 2025",
+                    "a": {"value": "1,075", "source": "E1"},
+                    "b": {"value": "2,410", "source": "E1"},
+                }
+            ],
+        }
+    )
+    agent = ResearchAgent(
+        FakeLLM(script={"TASK: COMPLETE": [reply]}),
+        cast(Any, None),
+        AgentConfig(),
+        corpus={"EXRB": [2025]},
+    )
+    claims = [
+        Claim(text="Gross profit was 1,075 in 2025.", citations=["E1"]),
+        Claim(text="Net revenue was 2,410 in 2025.", citations=["E1"]),
+    ]
+    update = agent.complete(
+        _complete_state("What was EXRB's gross margin in 2025?", claims, ["EXRB"])
+    )
+    assert sum(t.startswith("complete claim") for t in update["trace"]) == 3
+    assert not any(t.startswith("complete dropped") for t in update["trace"])

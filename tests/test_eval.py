@@ -532,3 +532,29 @@ def test_completeness_check_on_saved_runs_matches_the_audit() -> None:
             and missing_numbers(str(r["answer"]), gold[r["id"]]["answer"])
         }
         assert flagged == want, name
+
+
+def test_generation_eval_stores_a_diagnostic_trace(
+    populated: Ingestor, sample_source: FilingSource, embed: HashEmbedding
+) -> None:
+    qs = _gold(populated, sample_source)
+    script = {
+        "TASK: PLAN": [json.dumps({"sub_queries": [{"query": "Taiwan contract manufacturer"}]})],
+        "TASK: GRADE": [json.dumps({"sufficient": True}), json.dumps({"sufficient": False})],
+        "TASK: SYNTHESIZE": [
+            json.dumps({"answerable": True, "claims": [{"text": "Taiwan.", "citations": ["E1"]}]})
+        ],
+        "TASK: VERIFY": [json.dumps({"checks": [{"claim": 0, "supported": True}]})],
+        "TASK: JUDGE": [json.dumps({"score": 1}), json.dumps({"score": 1})],
+    }
+    llm = FakeLLM(script=script)
+    agent = ResearchAgent(
+        llm, HybridRetriever(populated.store, embed, top_k=5), AgentConfig(max_attempts=0)
+    )
+    rows = {r["id"]: r for r in evaluate_generation(agent, llm, qs)["per_question"]}
+    trace = rows["q1"]["trace"]
+    assert any(t.startswith("retrieve ") and "; top: " in t for t in trace)
+    assert any(t.startswith("synthesize claim 0: Taiwan.") for t in trace)
+    assert any(t.startswith("verify claim 0: supported") for t in trace)
+    assert rows["q1"]["checks"][0]["supported"] is True
+    assert isinstance(rows["q2"]["trace"], list)

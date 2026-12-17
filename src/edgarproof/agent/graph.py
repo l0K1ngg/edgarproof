@@ -211,6 +211,23 @@ def compose_answer(claims: Sequence[Claim], missing: Sequence[str] = ()) -> str:
     return answer
 
 
+_TRACE_CHARS = 220
+
+
+def _short(text: str, limit: int = _TRACE_CHARS) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def trace_claims(label: str, claims: Sequence[Claim]) -> list[str]:
+    """Compact trace lines listing drafted claims (text and citations)."""
+    return [
+        f"{label} claim {i}: {_short(c['text'])} [{', '.join(c['citations'])}]"
+        + (" (computed)" if c.get("computed") else "")
+        for i, c in enumerate(claims)
+    ]
+
+
 def select_context(evidence: Sequence[Evidence], limit: int) -> list[Evidence]:
     """At most "limit" evidence items, taken round-robin across the sub-queries.
 
@@ -715,7 +732,16 @@ class ResearchAgent:
             )
             for h in hits
         ]
-        return {"evidence": evidence, "trace": [f"retrieve {sq['query']!r}: {len(hits)} hits"]}
+        top = ", ".join(
+            f"{e['ticker']} FY{e['fiscal_year']} Item {e['item']} {e['node_id'][:8]}"
+            for e in evidence[:8]
+        )
+        return {
+            "evidence": evidence,
+            "trace": [
+                f"retrieve {sq['query']!r}: {len(hits)} hits" + (f"; top: {top}" if top else "")
+            ],
+        }
 
     def _lookup_facts(self, sq: SubQuery) -> list[Fact]:
         if self.facts is None or not sq["tickers"]:
@@ -825,6 +851,8 @@ class ResearchAgent:
                 *trace,
                 f"synthesize: {len(claims)} claims"
                 + (f", {len(out.missing)} part(s) missing" if out.missing else ""),
+                *trace_claims("synthesize", claims),
+                *([f"synthesize missing: {_short('; '.join(out.missing))}"] if out.missing else []),
             ],
         }
 
@@ -868,6 +896,7 @@ class ResearchAgent:
         question = state["question"]
         rnd = state.get("completion_round", 0) + 1
         claims = [c for c in state.get("claims", []) if not c.get("computed")]
+        draft_before = list(claims)
         if not needs_completion_check(question):
             return {"completion_round": rnd, "trace": ["complete: single-part question"]}
         context = self._context(state)
@@ -949,12 +978,21 @@ class ResearchAgent:
             + (f", {len(notes)} rejected" if notes else "")
             + (f", missing: {hint}" if hint else "")
         )
-        update: dict[str, Any] = {
+        kept_ids = {id(c) for c in new_claims}
+        removed = [c for c in draft_before if id(c) not in kept_ids]
+        update = {
             "claims": new_claims,
             "completion_round": rnd,
             "missing_hint": hint,
             "llm_calls": calls,
-            "trace": [trace],
+            "trace": [
+                trace,
+                *trace_claims("complete", new_claims),
+                *(
+                    f"complete dropped: {_short(c['text'])} [{', '.join(c['citations'])}]"
+                    for c in removed
+                ),
+            ],
         }
         if hint:
             update["sub_queries"] = self._queries_for_gaps(state, searches, gaps)
@@ -1048,7 +1086,15 @@ class ResearchAgent:
         return {
             "checks": checks,
             "llm_calls": calls,
-            "trace": [f"verify: {n_ok}/{len(checks)} supported"],
+            "trace": [
+                f"verify: {n_ok}/{len(checks)} supported",
+                *(
+                    f"verify claim {c['claim']}: "
+                    + ("supported" if c["supported"] else "DROPPED")
+                    + f" ({_short(c['reason'], 160)})"
+                    for c in checks
+                ),
+            ],
         }
 
     def route_verify(self, state: AgentState) -> str:
