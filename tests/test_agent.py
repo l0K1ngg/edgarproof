@@ -1010,3 +1010,58 @@ def test_partial_answer_retry_still_runs_when_both_compared_companies_are_known(
     assert out.status == "answered"
     assert sum("TASK: SYNTHESIZE" in p for p in llm.prompts) == 2
     assert any("retried for a partial answer" in t for t in out.trace)
+
+
+def test_answer_that_substitutes_dollar_sales_for_a_unit_count_abstains(
+    populated: Ingestor, embed: HashEmbedding
+) -> None:
+    substituted = json.dumps(
+        {
+            "answerable": True,
+            "claims": [
+                {
+                    "text": "EXRB sold robot units that generated 2,410 in net revenue in 2025.",
+                    "citations": ["E1"],
+                }
+            ],
+        }
+    )
+    agent, _ = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [substituted],
+            "TASK: COMPLETE": [json.dumps({"parts": [], "calculations": []})],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+    )
+    out = agent.invoke("How many robot units did EXRB sell in 2025?")
+    assert out.status == "abstained"
+    assert "number of robot units" in out.answer
+    assert any("requested count" in t for t in out.trace)
+
+
+def test_real_count_answer_is_kept(populated: Ingestor, embed: HashEmbedding) -> None:
+    counted = json.dumps(
+        {
+            "answerable": True,
+            "claims": [
+                {"text": "EXRB had 2,410 employees in 2025.", "citations": ["E1"]},
+            ],
+        }
+    )
+    agent, _ = make_agent(
+        populated,
+        embed,
+        {
+            "TASK: PLAN": [PLAN_1],
+            "TASK: GRADE": [SUFFICIENT],
+            "TASK: SYNTHESIZE": [counted],
+            "TASK: COMPLETE": [json.dumps({"parts": [], "calculations": []})],
+            "TASK: VERIFY": [VERIFY_OK],
+        },
+    )
+    out = agent.invoke("How many employees did EXRB have in 2025?")
+    assert out.status == "answered"

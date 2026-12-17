@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 
 from edgarproof.agent import prompts
 from edgarproof.agent.calc import CalcSpec, EvidenceInfo, OperandSpec, run_calculations
+from edgarproof.agent.metric import answers_count, counted_object
 from edgarproof.agent.result import RunResult, RunStats
 from edgarproof.agent.state import (
     AgentState,
@@ -1015,6 +1016,19 @@ class ResearchAgent:
                 "trace": ["finalize: approved"],
             }
         kept = [c for i, c in enumerate(claims) if checks.get(i, {"supported": True})["supported"]]
+        if kept and not answers_count(
+            state["question"], compose_answer(kept, state.get("missing", []))
+        ):
+            # The question asks for a count, but the answer only gives another kind of
+            # quantity (for example dollar sales instead of units sold).
+            obj = counted_object(state["question"])
+            return {
+                "status": "abstained",
+                "answer": ABSTAIN_TEXT
+                + f" (the evidence does not give the number of {obj} the question asks for)",
+                "claims": [],
+                "trace": [f"finalize: answer does not give the requested count ({obj})"],
+            }
         if not kept:
             return {
                 "status": "abstained",
