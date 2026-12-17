@@ -280,6 +280,72 @@ Judge and audit disagree on 4 questions: the judge credited hm03, which gives Re
 
 The run started at 21:17 on Dec 16, before the PEP/INTC re-ingest (21:22-21:47), and the eval process loads the index once, so hm09 (INTC), hc07 and hu03 (PEP) ran against the old Item labels for those filings. All three are audited correct. Only BM25 retrieval was re-checked after the re-ingest; Recall@10 stayed 0.347 open and 0.427 filtered.
 
+### v4 and v5 runs, audited
+
+Two more runs of the same 50 questions followed. `generation_local_v4` used the code as of
+`b2568ac` (the deterministic calculator and the completeness step) and scored lower than v3.
+`generation_local_v5` used commit `efc0ebd`, after the fixes made in between (ratio operands
+kept within one company and period, guards on partial-answer retries, the count-question
+guard, chronological change signs and ratio labels, deterministic completeness checks, and
+reconciliation of calculator results with the draft), and scored higher. Every answer of both runs was read against the gold answer and the filing
+text ([v4 audit](eval/results/generation_local_v4_audit.jsonl),
+[v5 audit](eval/results/generation_local_v5_audit.jsonl)); **all per-question audits were done by an
+AI agent, not a human**.
+
+| Correct, out of 50 | v1 | v2 | v3 | v4 | v5 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Original judge (lenient) | 34 (68%) | 43 (86%) | 41 (82%) | 40 (80%) | 42 (84%) |
+| Strict re-judge | 33 (66%) | 38 (76%) | 41 (82%) | not run | not run |
+| **Audit (headline)** | **32 (64%)** | **40 (80%)** | **42 (84%)** | **39 (78%)** | **44 (88%)** |
+
+**The headline for the main sample is the audited v5 score, 44/50 (88%). The local judge gives
+v5 42/50 (84%).** It agrees with the audit on 48/50: it marks s06 and s32 wrong, which the audit
+counts as correct (s06 states the growth as 22.7%, gold 23%; s32 gives the gold answer with true
+extra detail). The strict re-judge has not been run for v4 or v5.
+
+Audited correct by type (original judge in brackets):
+
+| Type | n | v1 audited | v2 audited | v3 audited | v4 audited | v5 audited |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| single_hop | 17 | 11 (11) | 15 (14) | 15 (14) | 14 (14) | 16 (14) |
+| multi_hop | 8 | 2 (4) | 5 (7) | 7 (7) | 6 (7) | 6 (6) |
+| comparison | 8 | 2 (2) | 3 (5) | 3 (3) | 3 (3) | 5 (5) |
+| numeric | 9 | 9 (9) | 9 (9) | 9 (9) | 9 (9) | 9 (9) |
+| unanswerable | 8 | 8 (8) | 8 (8) | 8 (8) | 7 (7) | 8 (8) |
+| **all** | 50 | **32 (34)** | **40 (43)** | **42 (41)** | **39 (40)** | **44 (42)** |
+
+**Which code each run measured.** v5 ran on `efc0ebd`. Two small fixes committed later, `f5ace5f` and `92cae4f`, are **not reflected in
+the 44/50**: `f5ace5f` counts a compared company as covered only if the corpus holds that
+company's own filings (a mention inside another company's filing no longer counts), and
+`92cae4f` lets the count-question guard accept a count written before its number, such as
+"headcount ... was 183,323". Neither has been measured on the main sample.
+
+**Verdict changes (audit).** v3 to v5: wrong to correct s06, m13, c03, c17, c18; correct to
+wrong m10, m11, c14. v4 to v5: wrong to correct m03, c03, c08, u02, r09, n07; correct to wrong
+m10. v4 lost questions against v3 (m03, m11, c08, c14, u02, r09, n07; gained s06, m13, c17,
+c18), mostly incomplete multi-part answers, a mislabelled ratio and a mis-signed change.
+
+**Still wrong in v5 (6).** m10 gives Tesla's 2024 production but not where Gigafactory Texas is
+(new in v5). m11 abstains on an answerable question because of the count-question guard.
+c14 gives only Microsoft's headcount. c04 and c16 abstain on answerable headcount questions,
+as in earlier runs. n03 gives only the FY2024 self-insurance liability.
+
+**Completeness check for "which items grew" is narrow.** The check added for questions that ask
+which members of a group grew only applies to questions of the form "which
+categories/lines/segments/products grew", and only reads evidence tables titled like "net sales
+by category/segment/product" that have a percentage-change column, filtered to the year asked.
+It does not cover other enumeration questions or other table layouts, and in the two question
+sets only one hard-set question matches it.
+
+**Harder set, later runs.** The hard set (28 questions, written and checked by an AI agent) was
+run again after the fixes. Audited by an AI agent, `generation_local_hard_v2` scored 23/28
+(multi-hop 10/12, comparison 11/13, unanswerable 2/3; judge 21/28) and `generation_local_hard_v3`
+scored **22/28** (multi-hop 9/12, comparison 11/13, unanswerable 2/3; judge 20/28). hard_v3 ran
+on `ffe480d`. From hard_v2 to hard_v3, hc08 and hu03 went from wrong to correct, and hm12, hc09
+and hu01 from correct to wrong. **The hard-set number is pending a rerun**: `generation_local_hard_v4`
+on the current code, which includes the two later fixes, is running and has not been audited yet.
+Until then the hard-set figure to quote is the audited hard_v3 score, 22/28.
+
 ### Demo
 
 Recorded with the same local model ([asciicast](docs/assets/ask.cast)): a numeric question answered from XBRL facts in about 29 s, then a text question answered from retrieved spans in about 73 s.
