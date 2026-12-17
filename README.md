@@ -295,13 +295,14 @@ AI agent, not a human**.
 | Correct, out of 50 | v1 | v2 | v3 | v4 | v5 |
 | --- | ---: | ---: | ---: | ---: | ---: |
 | Original judge (lenient) | 34 (68%) | 43 (86%) | 41 (82%) | 40 (80%) | 42 (84%) |
-| Strict re-judge | 33 (66%) | 38 (76%) | 41 (82%) | not run | not run |
+| Strict re-judge | 33 (66%) | 38 (76%) | 41 (82%) | not run | 42 (84%) |
 | **Audit (headline)** | **32 (64%)** | **40 (80%)** | **42 (84%)** | **39 (78%)** | **44 (88%)** |
 
 **The headline for the main sample is the audited v5 score, 44/50 (88%). The local judge gives
 v5 42/50 (84%).** It agrees with the audit on 48/50: it marks s06 and s32 wrong, which the audit
 counts as correct (s06 states the growth as 22.7%, gold 23%; s32 gives the gold answer with true
-extra detail). The strict re-judge has not been run for v4 or v5.
+extra detail). The strict re-judge of v5 gives **42/50 (84%)** ([strict re-judge](eval/results/generation_local_v5_strict.json)); like the original
+judge it marks s06 and s32 wrong, which the audit counts as correct. v4 has not been re-judged strictly.
 
 Audited correct by type (original judge in brackets):
 
@@ -340,11 +341,29 @@ sets only one hard-set question matches it.
 **Harder set, later runs.** The hard set (28 questions, written and checked by an AI agent) was
 run again after the fixes. Audited by an AI agent, `generation_local_hard_v2` scored 23/28
 (multi-hop 10/12, comparison 11/13, unanswerable 2/3; judge 21/28) and `generation_local_hard_v3`
-scored **22/28** (multi-hop 9/12, comparison 11/13, unanswerable 2/3; judge 20/28). hard_v3 ran
+scored 22/28 (multi-hop 9/12, comparison 11/13, unanswerable 2/3; judge 20/28). hard_v3 ran
 on `ffe480d`. From hard_v2 to hard_v3, hc08 and hu03 went from wrong to correct, and hm12, hc09
-and hu01 from correct to wrong. **The hard-set number is pending a rerun**: `generation_local_hard_v4`
-on the current code, which includes the two later fixes, is running and has not been audited yet.
-Until then the hard-set figure to quote is the audited hard_v3 score, 22/28.
+and hu01 from correct to wrong. `generation_local_hard_v4` ran on `92cae4f`, which adds the two
+later fixes (`f5ace5f` and `92cae4f`), and was audited question by question by an AI agent
+([hard_v4 audit](eval/results/generation_local_hard_v4_audit.jsonl)). **The audited hard_v4 score is 23/28** (multi-hop 9/12,
+comparison 12/13, unanswerable 2/3); the local judge and the strict re-judge both give 21/28,
+marking hm11 and hm12 wrong, which the audit counts as correct.
+
+| Hard set, correct out of 28 | hard_v2 | hard_v3 | hard_v4 |
+| --- | ---: | ---: | ---: |
+| Local judge | 21 | 20 | 21 |
+| Strict re-judge | not run | not run | 21 |
+| **Audit (headline)** | **23** | **22** | **23** |
+
+Against hard_v2, hc08 and hu03 went from wrong to correct, and hm08 and hu01 from correct to
+wrong. Against hard_v3, hm12 and hc09 went from wrong to correct, and hm08 from correct to wrong.
+hm12 now gives the three growth rates (iPhone 21.2%, Mac 13%, Services 13%), and hc09 now says
+Meta's 28.5% is larger than Alphabet's 15.2% without the earlier contradiction. **hu01 is not
+fixed**: on this comparison question that cannot be answered from the corpus, it answers with
+only Chevron's 2025 revenue. The other wrong answers are hm04 (does not say automotive sales
+drove the decline), hm08 (gives the $208 million goodwill but not the $4,409 million total
+purchase consideration), hm10 (missing Data Center revenue) and hc13 (abstained).
+**The hard-set figure to quote is the audited hard_v4 score, 23/28.**
 
 ### Demo
 
