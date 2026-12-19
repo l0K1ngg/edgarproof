@@ -16,6 +16,8 @@ Ask a question about a 10-K and get an answer whose claims are checked against t
 
 [Quickstart](#quickstart) · [Architecture](#architecture) · [Benchmarks](#benchmarks) · [API & MCP](#serve-it-rest-sse--mcp) · [Roadmap](#roadmap)
 
+- MCP server listing: [Glama](https://glama.ai/mcp/servers/l0K1ngg/edgarproof)
+
 <br>
 
 <img src="docs/demo.gif" alt="edgarproof ask: a text question answered with character-span citations, then a false-premise question that the agent declines" width="780">
